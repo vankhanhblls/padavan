@@ -537,6 +537,20 @@ function clickEvent(obj){
 		stitle = "<#statusTitle_Card#>";
 		$("statusframe").src = "/device-map/disk.asp";
 	}
+	else if(obj.id.indexOf("VKProxy") > 0){
+		icon = "big-icons-globe-active";
+		ContainerWidth = "892px";
+		Containerpadding = "0px";
+		stitle = "VPN / Proxy Pro — Quản lý từng thiết bị &amp; Chống rò rỉ IP";
+		$("statusframe").src = "/vkproxy.asp?embed=1#devices";
+	}
+	else if(obj.id.indexOf("Modem4G") > 0){
+		icon = "big-icons-modem-active";
+		ContainerWidth = "892px";
+		Containerpadding = "0px";
+		stitle = "Modem 4G/5G — Cột sóng, SMS &amp; Biểu đồ mạng";
+		$("statusframe").src = "/vkproxy.asp?embed=1#modem";
+	}
 	else if(obj.id.indexOf("No") > 0){
 		icon = "iconNo";
 	}
@@ -707,10 +721,10 @@ $j(document).ready(function(){
 
                 <div class="row-fluid">
                     <div class="span2">
-                        <div class="well" style="height: 570px; padding-left: 18px;">
+                        <div class="well" style="min-height: 620px; padding-left: 18px;">
                             <div id="tabMenu"></div>
 
-                            <table class="table table-big" style="margin-top: 12px;">
+                            <table class="table table-big" style="margin-top: 8px;">
                                 <tbody>
                                     <tr id="row_internet">
                                         <td width="30%">
@@ -764,6 +778,26 @@ $j(document).ready(function(){
                                             <div class="arrow-right" id="arrow-mmc"><img src="/bootstrap/img/arrow-right.png"></div>
                                         </td>
                                     </tr>
+                                    <tr id="row_vkproxy">
+                                        <td width="30%">
+                                            <a href="javascript:void(0);" style="outline:0;" title="VPN / Proxy Pro">
+                                                <div id="iconVKProxy" class="big-icons big-icons-globe" onclick="clickEvent(this);"></div>
+                                            </a>
+                                            <div style="position: absolute; margin-top: -47px; margin-left: 44px;"><span class="badge badge-info" style="font-size:10px;">VPN</span></div>
+                                            <div style="font-size:11px;font-weight:bold;text-align:center;margin-top:2px;">VPN/Proxy</div>
+                                            <div class="arrow-right" id="arrow-vkproxy"><img src="/bootstrap/img/arrow-right.png"></div>
+                                        </td>
+                                    </tr>
+                                    <tr id="row_modem4g">
+                                        <td width="30%">
+                                            <a href="javascript:void(0);" style="outline:0;" title="Modem 4G/5G - Cột sóng, SMS & Biểu đồ mạng">
+                                                <div id="iconModem4G" class="big-icons big-icons-modem" onclick="clickEvent(this);"></div>
+                                            </a>
+                                            <div style="position: absolute; margin-top: -47px; margin-left: 44px;"><span class="badge badge-success" style="font-size:10px;">4G/5G</span></div>
+                                            <div style="font-size:11px;font-weight:bold;text-align:center;margin-top:2px;">4G/5G &amp; SMS</div>
+                                            <div class="arrow-right" id="arrow-modem4g"><img src="/bootstrap/img/arrow-right.png"></div>
+                                        </td>
+                                    </tr>
                                 </tbody>
                             </table>
 
@@ -782,7 +816,7 @@ $j(document).ready(function(){
                             <h2 id="helpname" class="box_head round_top"></h2>
 
                             <div class="round_bottom">
-                                <iframe id="statusframe" name="statusframe" src="/device-map/clients.asp" frameborder="0" width="100%" height="571"></iframe>
+                                <iframe id="statusframe" name="statusframe" src="/device-map/clients.asp" frameborder="0" width="100%" height="625"></iframe>
                             </div>
                         </div>
                     </div>

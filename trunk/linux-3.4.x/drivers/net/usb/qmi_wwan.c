@@ -992,6 +992,33 @@ static const struct usb_device_id products[] = {
 	{QMI_FIXED_INTF(0x1e0e, 0x9001, 5)},	/* SIMCom 7230E */
 	{QMI_QUIRK_SET_DTR(0x2c7c, 0x0125, 4)},	/* Quectel EC25, EC20 R2.0  Mini PCIe */
 	{QMI_QUIRK_SET_DTR(0x2c7c, 0x0121, 4)},	/* Quectel EC21 Mini PCIe */
+	{QMI_QUIRK_SET_DTR(0x2c7c, 0x0306, 4)},	/* Quectel EP06/EG06/EM06 LTE-A */
+	{QMI_QUIRK_SET_DTR(0x2c7c, 0x0512, 4)},	/* Quectel EG12/EM12 LTE-A */
+	{QMI_QUIRK_SET_DTR(0x2c7c, 0x0620, 4)},	/* Quectel EM160R-GL LTE-A */
+	{QMI_QUIRK_SET_DTR(0x2c7c, 0x0800, 4)},	/* Quectel RM500Q/RM502Q/RG500Q 5G */
+	{QMI_QUIRK_SET_DTR(0x2c7c, 0x0801, 4)},	/* Quectel RM520N/RG520N 5G */
+	{QMI_QUIRK_SET_DTR(0x2c7c, 0x0900, 4)},	/* Quectel RM500U-CN 5G */
+	{QMI_QUIRK_SET_DTR(0x2cb7, 0x0104, 4)},	/* Fibocom NL668/FM150 QMI */
+	{QMI_QUIRK_SET_DTR(0x2cb7, 0x01a0, 4)},	/* Fibocom FM101/FM160 5G */
+	{QMI_QUIRK_SET_DTR(0x2cb7, 0x01a4, 4)},	/* Fibocom FG150/FM150 5G */
+	{QMI_QUIRK_SET_DTR(0x1199, 0x9071, 8)},	/* Sierra Wireless EM7455/MC7455 */
+	{QMI_QUIRK_SET_DTR(0x1199, 0x9071, 10)},/* Sierra Wireless EM7455/MC7455 */
+	{QMI_QUIRK_SET_DTR(0x1199, 0x9079, 8)},	/* Sierra Wireless EM7430 */
+	{QMI_QUIRK_SET_DTR(0x1199, 0x9091, 8)},	/* Sierra Wireless EM7565/EM7511 */
+	{QMI_QUIRK_SET_DTR(0x1199, 0x90b1, 8)},	/* Sierra Wireless EM7511 */
+	{QMI_QUIRK_SET_DTR(0x1199, 0x90d2, 8)},	/* Sierra Wireless EM9190/EM9191 5G */
+	{QMI_QUIRK_SET_DTR(0x1199, 0x90d3, 8)},	/* Sierra Wireless EM9190/EM9191 5G */
+	{QMI_QUIRK_SET_DTR(0x413c, 0x81b6, 8)},	/* Dell DW5811e EM7455 */
+	{QMI_QUIRK_SET_DTR(0x413c, 0x81d7, 0)},	/* Dell DW5821e T77W968 */
+	{QMI_QUIRK_SET_DTR(0x413c, 0x81e0, 0)},	/* Dell DW5821e eSIM */
+	{QMI_QUIRK_SET_DTR(0x413c, 0x81e6, 0)},	/* Dell DW5930e T99W175 5G */
+	{QMI_QUIRK_SET_DTR(0x0489, 0xe0b4, 0)},	/* Foxconn T77W968 */
+	{QMI_QUIRK_SET_DTR(0x0489, 0xe0b5, 0)},	/* Foxconn T77W968 eSIM */
+	{QMI_QUIRK_SET_DTR(0x0489, 0xe0c3, 0)},	/* Foxconn T99W175 5G */
+	{QMI_QUIRK_SET_DTR(0x0489, 0xe0d8, 0)},	/* Foxconn T99W265 5G */
+	{QMI_QUIRK_SET_DTR(0x0489, 0xe0d9, 0)},	/* Foxconn T99W373 5G */
+	{QMI_QUIRK_SET_DTR(0x2dee, 0x4d22, 4)},	/* MeigLink SLM750/SRM815 */
+	{QMI_QUIRK_SET_DTR(0x2dee, 0x4d57, 4)},	/* MeigLink SRM825 5G */
 
 	/* 4. Gobi 1000 devices */
 	{QMI_GOBI1K_DEVICE(0x05c6, 0x9212)},	/* Acer Gobi Modem Device */

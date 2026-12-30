@@ -61,6 +61,14 @@ type APIRequest struct {
 	GlobalBlockWebRTC *bool  `json:"global_block_webrtc"`
 	DefaultMode       string `json:"default_mode"`
 	DefaultNodeID     string `json:"default_node_id"`
+
+	// 4G/5G Modem & SMS
+	Port      string `json:"port"`
+	SMSNumber string `json:"sms_number"`
+	SMSText   string `json:"sms_text"`
+	SMSIndex  []int  `json:"sms_indices"`
+	DeleteAll bool   `json:"delete_all"`
+	ATCmd     string `json:"at_cmd"`
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
@@ -84,9 +92,14 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	if req.Action == "" {
 		req.Action = r.URL.Query().Get("action")
 	}
+	if req.Port == "" {
+		req.Port = r.URL.Query().Get("port")
+	}
 	if req.Action == "" {
 		req.Action = "state"
 	}
+
+	syncLocalTimezone()
 
 	switch req.Action {
 	case "state":
@@ -416,6 +429,63 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			"xray_log": readTailFile(XrayLogFile, 100),
 		})
 
+	case "sync_time":
+		_ = exec.Command("/usr/bin/sync_time_auto.sh").Run()
+		syncLocalTimezone()
+		writeJSON(w, map[string]interface{}{
+			"ok":          true,
+			"router_time": time.Now().Format("02/01/2006 15:04:05"),
+		})
+
+	case "modem_status":
+		st := getModemStatus(req.Port)
+		writeJSON(w, map[string]interface{}{
+			"ok":          true,
+			"modem":       st,
+			"router_time": time.Now().Format("02/01/2006 15:04:05"),
+		})
+
+	case "sms_list":
+		msgs, port, err := listSMS(req.Port)
+		if err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error(), "port": port})
+			return
+		}
+		if msgs == nil {
+			msgs = []SMSMessage{}
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "port": port, "messages": msgs})
+
+	case "sms_send":
+		if err := sendSMS(req.Port, req.SMSNumber, req.SMSText); err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true})
+
+	case "sms_delete":
+		if err := deleteSMS(req.Port, req.SMSIndex, req.DeleteAll); err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true})
+
+	case "at_cmd":
+		out, port, err := runCustomAT(req.Port, req.ATCmd)
+		if err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error(), "port": port})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "port": port, "output": out})
+
+	case "traffic":
+		ifaces, ts := readNetworkTraffic()
+		writeJSON(w, map[string]interface{}{
+			"ok":           true,
+			"timestamp_ms": ts,
+			"interfaces":   ifaces,
+		})
+
 	default:
 		writeJSON(w, map[string]interface{}{"ok": false, "error": "Action không hợp lệ: " + req.Action})
 	}
@@ -527,6 +597,7 @@ func minInt(a, b int) int {
 }
 
 func main() {
+	syncLocalTimezone()
 	rand.Seed(time.Now().UnixNano())
 	cmd := "daemon"
 	if len(os.Args) > 1 {

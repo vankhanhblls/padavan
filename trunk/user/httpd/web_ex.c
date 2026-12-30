@@ -3839,11 +3839,14 @@ do_vkproxy_cgi(const char *url, FILE *stream)
 	int fd, n, hdr_done = 0, hdr_len = 0, sent, total;
 	struct sockaddr_in addr;
 	struct timeval tv;
-	char req_hdr[512];
+	char req_hdr[768];
 	char buf[4096];
 	char hdr_buf[2048];
-	const char *body = (vk_post_data && vk_post_len > 0) ? vk_post_data : "{}";
-	int body_len = (vk_post_data && vk_post_len > 0) ? vk_post_len : 2;
+	char path_q[256];
+	const char *q_act = NULL;
+	const char *q_port = NULL;
+	const char *body = (vk_post_data && vk_post_len > 0) ? vk_post_data : NULL;
+	int body_len = (vk_post_data && vk_post_len > 0) ? vk_post_len : 0;
 
 	fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (fd < 0) {
@@ -3868,17 +3871,34 @@ do_vkproxy_cgi(const char *url, FILE *stream)
 		goto cleanup;
 	}
 
-	n = snprintf(req_hdr, sizeof(req_hdr),
-		"POST /api HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
-		body_len);
-	send(fd, req_hdr, n, 0);
+	if (body && body_len > 0) {
+		n = snprintf(req_hdr, sizeof(req_hdr),
+			"POST /api HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+			body_len);
+		send(fd, req_hdr, n, 0);
 
-	total = 0;
-	while (total < body_len) {
-		sent = send(fd, body + total, body_len - total, 0);
-		if (sent <= 0)
-			break;
-		total += sent;
+		total = 0;
+		while (total < body_len) {
+			sent = send(fd, body + total, body_len - total, 0);
+			if (sent <= 0)
+				break;
+			total += sent;
+		}
+	} else {
+		q_act = get_cgi("action");
+		q_port = get_cgi("port");
+		if (q_act && q_act[0]) {
+			if (q_port && q_port[0])
+				snprintf(path_q, sizeof(path_q), "/api?action=%s&port=%s", q_act, q_port);
+			else
+				snprintf(path_q, sizeof(path_q), "/api?action=%s", q_act);
+		} else {
+			snprintf(path_q, sizeof(path_q), "/api?action=state");
+		}
+		n = snprintf(req_hdr, sizeof(req_hdr),
+			"GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+			path_q);
+		send(fd, req_hdr, n, 0);
 	}
 
 	while ((n = recv(fd, buf, sizeof(buf), 0)) > 0) {

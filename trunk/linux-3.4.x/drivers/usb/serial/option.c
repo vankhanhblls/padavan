@@ -1227,6 +1227,75 @@ static const struct usb_device_id option_ids[] = {
 	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
 	{ USB_DEVICE(QUECTEL_VENDOR_ID, QUECTEL_PRODUCT_EC25),
 	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x0306, 0xff), /* Quectel EP06/EG06/EM06 */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x0512, 0xff), /* Quectel EG12/EM12 */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x0620, 0xff), /* Quectel EM160R-GL */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x0800, 0xff), /* Quectel RM500Q/RM502Q/RG500Q 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x0801, 0xff), /* Quectel RM520N/RG520N/RM500U 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x0900, 0xff), /* Quectel RM500U-CN 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x6002, 0xff) }, /* Quectel EC200T */
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x6005, 0xff) }, /* Quectel EC200A */
+	{ USB_DEVICE_INTERFACE_CLASS(QUECTEL_VENDOR_ID, 0x6026, 0xff) }, /* Quectel EC200S */
+	/* Fibocom 4G/5G modules */
+	{ USB_DEVICE_INTERFACE_CLASS(0x2cb7, 0x0001, 0xff), /* Fibocom L716/L718 */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x2cb7, 0x0104, 0xff), /* Fibocom NL668/FM150 QMI */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x2cb7, 0x0105, 0xff), /* Fibocom FM150 MBIM */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x2cb7, 0x01a0, 0xff), /* Fibocom FM101/FM160 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x2cb7, 0x01a2, 0xff), /* Fibocom FM160 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x2cb7, 0x01a4, 0xff), /* Fibocom FG150/FM150 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x0e8d, 0x7126, 0xff) }, /* Fibocom FM350-GL 5G */
+	{ USB_DEVICE_INTERFACE_CLASS(0x0e8d, 0x7127, 0xff) }, /* Fibocom FM350-GL 5G */
+	/* Sierra Wireless & Dell 4G/5G modules */
+	{ USB_DEVICE_INTERFACE_CLASS(SIERRA_VENDOR_ID, 0x9071, 0xff), /* Sierra EM7455/MC7455 */
+	  .driver_info = (kernel_ulong_t)&sierra_mc73xx_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(SIERRA_VENDOR_ID, 0x9079, 0xff), /* Sierra EM7430 */
+	  .driver_info = (kernel_ulong_t)&sierra_mc73xx_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(SIERRA_VENDOR_ID, 0x9091, 0xff), /* Sierra EM7565/EM7511 */
+	  .driver_info = (kernel_ulong_t)&sierra_mc73xx_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(SIERRA_VENDOR_ID, 0x90b1, 0xff), /* Sierra EM7511 */
+	  .driver_info = (kernel_ulong_t)&sierra_mc73xx_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(SIERRA_VENDOR_ID, 0x90d2, 0xff), /* Sierra EM9190/EM9191 5G */
+	  .driver_info = (kernel_ulong_t)&sierra_mc73xx_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(SIERRA_VENDOR_ID, 0x90d3, 0xff), /* Sierra EM9190/EM9191 5G */
+	  .driver_info = (kernel_ulong_t)&sierra_mc73xx_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x413c, 0x81b6, 0xff), /* Dell DW5811e EM7455 */
+	  .driver_info = (kernel_ulong_t)&sierra_mc73xx_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x413c, 0x81d7, 0xff), /* Dell DW5821e T77W968 */
+	  .driver_info = (kernel_ulong_t)&net_intf0_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x413c, 0x81e0, 0xff), /* Dell DW5821e eSIM */
+	  .driver_info = (kernel_ulong_t)&net_intf0_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x413c, 0x81e6, 0xff), /* Dell DW5930e T99W175 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf0_blacklist },
+	/* Foxconn 4G/5G modules */
+	{ USB_DEVICE_INTERFACE_CLASS(0x0489, 0xe0b4, 0xff), /* Foxconn T77W968 */
+	  .driver_info = (kernel_ulong_t)&net_intf0_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x0489, 0xe0b5, 0xff), /* Foxconn T77W968 eSIM */
+	  .driver_info = (kernel_ulong_t)&net_intf0_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x0489, 0xe0c3, 0xff), /* Foxconn T99W175 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf0_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x0489, 0xe0d8, 0xff), /* Foxconn T99W265 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf0_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x0489, 0xe0d9, 0xff), /* Foxconn T99W373 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf0_blacklist },
+	/* SIMCom & MeigLink 4G/5G modules */
+	{ USB_DEVICE_INTERFACE_CLASS(0x1e0e, 0x9011, 0xff) }, /* SIMCom SIM7600/SIM8200 ECM/RNDIS */
+	{ USB_DEVICE_INTERFACE_CLASS(0x1e0e, 0x9018, 0xff) }, /* SIMCom SIM8200 5G MBIM */
+	{ USB_DEVICE_INTERFACE_CLASS(0x2dee, 0x4d22, 0xff), /* MeigLink SLM750/SRM815 */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
+	{ USB_DEVICE_INTERFACE_CLASS(0x2dee, 0x4d57, 0xff), /* MeigLink SRM825 5G */
+	  .driver_info = (kernel_ulong_t)&net_intf4_blacklist },
 	{ USB_DEVICE_INTERFACE_CLASS(QUALCOMM_VENDOR_ID, 0x9201, 0xff),
 	  .driver_info = (kernel_ulong_t)&net_intf3_blacklist }, /* TS-UM6602 */
 	{ USB_DEVICE_INTERFACE_CLASS(SIERRA_VENDOR_ID, 0x68c0, 0xff),

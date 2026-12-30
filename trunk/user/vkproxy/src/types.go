@@ -3,8 +3,12 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -170,4 +174,75 @@ func saveConfig(cfg Config) error {
 		return err
 	}
 	return nil
+}
+
+// syncLocalTimezone parses Padavan's POSIX TZ (/etc/TZ or nvram time_zone_x)
+// because Go's time package on uClibc Linux without /etc/localtime falls back to UTC!
+func syncLocalTimezone() {
+	raw := ""
+	if b, err := os.ReadFile("/etc/TZ"); err == nil {
+		raw = strings.TrimSpace(string(b))
+	}
+	if raw == "" {
+		if b, err := exec.Command("nvram", "get", "time_zone_x").Output(); err == nil {
+			raw = strings.TrimSpace(string(b))
+		}
+	}
+	if raw == "" {
+		if b, err := exec.Command("nvram", "get", "time_zone").Output(); err == nil {
+			raw = strings.TrimSpace(string(b))
+		}
+	}
+	if raw == "" {
+		raw = "UCT-7"
+	}
+	// Strip Padavan duplicate suffix like _1, _2 and DST tail
+	if i := strings.Index(raw, "_"); i > 0 {
+		raw = raw[:i]
+	}
+	if i := strings.Index(raw, ","); i > 0 {
+		raw = raw[:i]
+	}
+	// Extract leading letters (zone name) and signed offset (POSIX sign is inverted: -7 => UTC+7)
+	idx := 0
+	for idx < len(raw) && ((raw[idx] >= 'A' && raw[idx] <= 'Z') || (raw[idx] >= 'a' && raw[idx] <= 'z')) {
+		idx++
+	}
+	name := raw[:idx]
+	if name == "" {
+		name = "ICT"
+	}
+	rest := raw[idx:]
+	// Keep only optional +/- and digits/./:
+	end := 0
+	if end < len(rest) && (rest[end] == '+' || rest[end] == '-') {
+		end++
+	}
+	for end < len(rest) && ((rest[end] >= '0' && rest[end] <= '9') || rest[end] == ':' || rest[end] == '.') {
+		end++
+	}
+	offStr := rest[:end]
+	if offStr == "" {
+		time.Local = time.FixedZone("ICT", 7*3600)
+		return
+	}
+	sign := 1 // POSIX: positive number means WEST of UTC (-), negative number means EAST of UTC (+)
+	if offStr[0] == '-' {
+		sign = 1
+		offStr = offStr[1:]
+	} else if offStr[0] == '+' {
+		sign = -1
+		offStr = offStr[1:]
+	} else {
+		sign = -1
+	}
+	offStr = strings.ReplaceAll(offStr, ".", ":")
+	parts := strings.Split(offStr, ":")
+	hrs, _ := strconv.Atoi(parts[0])
+	mins := 0
+	if len(parts) > 1 {
+		mins, _ = strconv.Atoi(parts[1])
+	}
+	offsetSec := sign * (hrs*3600 + mins*60)
+	time.Local = time.FixedZone(name, offsetSec)
 }

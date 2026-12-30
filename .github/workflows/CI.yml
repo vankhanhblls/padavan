@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: 'Router targets (space-separated: MI-R3P MI-R3P-breed)'
+        description: 'Router targets (default: MI-R3P-breed)'
         required: false
-        default: 'MI-R3P MI-R3P-breed'
+        default: 'MI-R3P-breed'
 
 jobs:
   build:
@@ -50,7 +50,7 @@ jobs:
 
       - name: Build firmware targets
         run: |
-          TARGETS="${{ github.event.inputs.targets || 'MI-R3P MI-R3P-breed' }}"
+          TARGETS="${{ github.event.inputs.targets || 'MI-R3P-breed' }}"
           cd trunk
           sudo mkdir -p ${images_dir}
           sudo chmod 777 ${images_dir}
