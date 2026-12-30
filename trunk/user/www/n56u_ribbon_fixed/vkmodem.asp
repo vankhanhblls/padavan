@@ -312,16 +312,18 @@ function drawTrafficChart() {
 }
 
 function vkModemBoot() {
-	if (isEmbed) {
-		$j('body').addClass('vk-embed-body');
-		$j('#vk_outer_header, #vk_outer_sidebar, #footer').hide();
-		$j('#vk_main_col').removeClass('span9').addClass('span12');
-		$j('#vk_expand_btn').show();
-	} else {
-		show_banner(0);
-		show_menu(9, -1, 0);
-		show_footer();
-	}
+	try {
+		if (isEmbed) {
+			$j('body').addClass('vk-embed-body');
+			$j('#vk_outer_header, #vk_outer_sidebar, #footer').hide();
+			$j('#vk_main_col').removeClass('span9').addClass('span12');
+			$j('#vk_expand_btn').show();
+		} else {
+			show_banner(0);
+			show_menu(9, -1, 0);
+			show_footer();
+		}
+	} catch(e) {}
 	loadModemStatus();
 	loadTrafficOnce();
 	trafficTimer = setInterval(loadTrafficOnce, 2000);
@@ -338,6 +340,7 @@ function vkModemBoot() {
 		</div>
 	</div>
 	<div id="Loading" class="popup_bg"></div>
+	<div id="tabMenu" style="display:none;"></div>
 
 	<div class="container-fluid" style="padding:0;">
 		<div class="row-fluid">
@@ -351,7 +354,7 @@ function vkModemBoot() {
 			<div id="vk_main_col" class="span9">
 				<div class="box well grad_colour_dark_blue" style="margin-bottom:0;">
 					<h2 class="box_head round_top" style="display:flex;justify-content:space-between;align-items:center;">
-						<span>Modem 4G/5G — Cột sóng, SMS Tiếng Việt &amp; Biểu đồ mạng</span>
+						<span>Mạng di động 4G/5G, SMS &amp; Lưu lượng</span>
 						<span>
 							<span id="st_time" style="font-size:11px;font-weight:normal;margin-right:6px;"></span>
 							<button type="button" class="btn btn-mini" onclick="syncTimeNow()" style="margin-right:4px;">Đồng bộ giờ</button>
@@ -408,10 +411,10 @@ function vkModemBoot() {
 						</div>
 
 						<div class="vk-card">
-							<b>Gửi lệnh AT trực tiếp (Khóa Band 4G/5G / Khởi động lại modem):</b>
+							<b>Lệnh kiểm tra nâng cao (AT):</b>
 							<div style="margin-top:6px;">
-								<input type="text" id="at_input" placeholder="VD: ATI hoặc AT+QENG=&quot;servingcell&quot; hoặc AT+CFUN=1,1" style="width:360px;margin-right:6px;">
-								<button type="button" class="btn btn-small btn-primary" onclick="sendCustomAT()">Gửi lệnh AT</button>
+								<input type="text" id="at_input" placeholder="VD: ATI hoặc AT+CFUN=1,1" style="width:360px;margin-right:6px;">
+								<button type="button" class="btn btn-small btn-primary" onclick="sendCustomAT()">Gửi lệnh</button>
 							</div>
 							<textarea id="at_output" rows="3" style="width:98%;margin-top:6px;font-family:monospace;font-size:11px;" readonly></textarea>
 						</div>

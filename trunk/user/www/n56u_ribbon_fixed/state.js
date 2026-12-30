@@ -469,7 +469,7 @@ if (found_app_mentohust()){
 } else menuL2_link.push("");
 
 //Level 1 Menu in Gateway, Router mode
-menuL1_title = new Array("", "<#menu1#>", "", "", "", "<#menu4#>", "<#menu5_8#>", "<#menu5#>", "VPN / Proxy Pro", "4G/5G & SMS", "Mesh Wi-Fi");
+menuL1_title = new Array("", "<#menu1#>", "", "", "", "<#menu4#>", "<#menu5_8#>", "<#menu5#>", "VPN &amp; Proxy", "4G/5G &amp; SMS", "Mesh Wi-Fi");
 menuL1_link = new Array("", "index.asp", "", "", "", "Main_TrafficMonitor_realtime.asp", "Advanced_System_Info.asp", "as.asp", "vkproxy.asp", "vkmodem.asp", "vkmesh.asp");
 menuL1_icon = new Array("", "icon-home", "icon-hdd", "icon-retweet", "icon-globe", "icon-tasks", "icon-random", "icon-wrench", "icon-globe", "icon-signal", "icon-retweet");
 
@@ -602,10 +602,12 @@ function show_menu(L1, L2, L3){
 				tab_code += '<li><a href="' +tablink[L2-1][i]+ '">'+tabtitle[L2-1][i]+'</a></li>\n';
 		}
 		tab_code += '</ul>\n';
-		$("tabMenu").innerHTML = tab_code;
+		if ($("tabMenu"))
+			$("tabMenu").innerHTML = tab_code;
 	}
 	else
-		$("tabMenu").innerHTML = "";
+		if ($("tabMenu"))
+			$("tabMenu").innerHTML = "";
 }
 
 function show_footer(){

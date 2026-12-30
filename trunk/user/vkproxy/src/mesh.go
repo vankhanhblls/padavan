@@ -42,11 +42,11 @@ func signMeshMsg(meshKey, payload string) string {
 
 func verifyMeshSig(meshKey, romMagic, romVer, payload, sig string) error {
 	if romMagic != MeshROMMagic || romVer != MeshROMVersion {
-		return fmt.Errorf("TỪ CHỐI: Thiết bị không chạy cùng bản ROM Văn Khánh (%s)", MeshROMVersion)
+		return fmt.Errorf("Thiết bị không tương thích với hệ thống Mesh này")
 	}
 	expected := signMeshMsg(meshKey, payload)
 	if !hmac.Equal([]byte(expected), []byte(sig)) {
-		return fmt.Errorf("TỪ CHỐI: Sai mã ghép nối Mesh Key hoặc chữ ký ROM không hợp lệ")
+		return fmt.Errorf("Sai mật khẩu ghép nối Mesh")
 	}
 	return nil
 }
@@ -344,7 +344,7 @@ func sendNodeHeartbeat(mc MeshConfig) {
 		if res.Error != "" {
 			appState.meshLastErr = res.Error
 		} else {
-			appState.meshLastErr = "Máy chủ từ chối (khác bản ROM hoặc sai Mesh Key)"
+			appState.meshLastErr = "Không thể ghép nối với Bộ phát chính (sai mật khẩu hoặc thiết bị không tương thích)"
 		}
 		appState.mu.Unlock()
 		return
@@ -352,7 +352,7 @@ func sendNodeHeartbeat(mc MeshConfig) {
 	if res.ROMMagic != MeshROMMagic || res.ROMVersion != MeshROMVersion {
 		appState.mu.Lock()
 		appState.meshLinked = false
-		appState.meshLastErr = "Máy chủ không cùng bản ROM Văn Khánh (" + MeshROMVersion + ")"
+		appState.meshLastErr = "Thiết bị không tương thích với hệ thống Mesh này"
 		appState.mu.Unlock()
 		return
 	}
