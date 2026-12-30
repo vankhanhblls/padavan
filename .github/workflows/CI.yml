@@ -1,4 +1,4 @@
-name: Build Padavan MI-R3P (Van Khanh)
+name: Build Padavan Multi-Router (Van Khanh VI)
 
 on:
   push:
@@ -8,16 +8,16 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: 'Router targets (default: MI-R3P-breed)'
+        description: 'Router targets (ALL or comma-separated e.g. MI-R3P-breed,NEWIFI3,MI-R3G)'
         required: false
-        default: 'MI-R3P-breed'
+        default: 'ALL'
 
 jobs:
-  build:
-    name: Build MI-R3P Firmware
+  prepare:
+    name: Verify Go & Build Matrix
     runs-on: ubuntu-22.04
-    env:
-      images_dir: /opt/images
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -35,6 +35,68 @@ jobs:
           file /tmp/vkproxy-ctl-test
           rm -f /tmp/vkproxy-ctl-test
 
+      - name: Generate router build matrix
+        id: set-matrix
+        env:
+          REQ_TARGETS: ${{ github.event.inputs.targets || 'ALL' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          ALL_TARGETS = [
+              {"target": "MI-R3P-breed", "max_safe_size": 24117248, "desc": "Xiaomi Mi Router 3 Pro (Breed 0x600000)"},
+              {"target": "MI-R3P",       "max_safe_size": 24117248, "desc": "Xiaomi Mi Router 3 Pro (Stock/PB-Boot 0x200000)"},
+              {"target": "MI-R3G",       "max_safe_size": 24117248, "desc": "Xiaomi Mi Router 3G (256M RAM / USB)"},
+              {"target": "MI-3",         "max_safe_size": 24117248, "desc": "Xiaomi Mi Router 3 (MT7620 / NAND / USB)"},
+              {"target": "MI-4",         "max_safe_size": 24117248, "desc": "Xiaomi Mi Router 4 (MT7621 / NAND)"},
+              {"target": "R2100",        "max_safe_size": 24117248, "desc": "Xiaomi Router AC2100 (Black Cylinder)"},
+              {"target": "RM2100",       "max_safe_size": 24117248, "desc": "Redmi Router AC2100 (6 Antennas)"},
+              {"target": "CR660x",       "max_safe_size": 24117248, "desc": "Xiaomi CR6606/CR6608/CR6609 (Wi-Fi 6)"},
+              {"target": "NEWIFI3",      "max_safe_size": 31457280, "desc": "Newifi 3 / D2 (32M SPI / 512M RAM / USB)"},
+              {"target": "K2P-USB",      "max_safe_size": 31457280, "desc": "Phicomm K2P-USB Mod (32M SPI / 512M RAM / USB)"},
+              {"target": "B70",          "max_safe_size": 24117248, "desc": "HiWiFi 4 / B70 (256M RAM / USB)"},
+              {"target": "JCG-Q20",      "max_safe_size": 24117248, "desc": "JCG Q20 (Wi-Fi 6 / 256M RAM)"},
+              {"target": "ZTE_E8820S",   "max_safe_size": 24117248, "desc": "ZTE E8820S (256M RAM / USB)"},
+              {"target": "XY-C1",        "max_safe_size": 31457280, "desc": "Xiaoyu XY-C1 (32M SPI / 512M RAM / USB)"},
+              {"target": "R6220",        "max_safe_size": 40894464, "desc": "Netgear R6220 (NAND / USB)"},
+              {"target": "NETGEAR-BZV",  "max_safe_size": 44040192, "desc": "Netgear BZV (256M RAM / USB)"},
+              {"target": "NETGEAR-CHJ",  "max_safe_size": 44040192, "desc": "Netgear CHJ (NAND / USB)"},
+          ]
+
+          req = os.environ.get("REQ_TARGETS", "ALL").strip()
+          if not req or req.upper() == "ALL":
+              selected = ALL_TARGETS
+          else:
+              wanted = [x.strip() for x in req.replace(" ", ",").split(",") if x.strip()]
+              by_name = {t["target"]: t for t in ALL_TARGETS}
+              selected = [by_name[w] for w in wanted if w in by_name]
+              if not selected:
+                  raise SystemExit(f"No matching targets in: {req}")
+
+          out = json.dumps({"include": selected}, separators=(",", ":"))
+          print("Matrix:", out)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"matrix={out}\n")
+          PY
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: prepare
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    env:
+      images_dir: /opt/images
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.23 (for vkproxy-ctl & wireguard-go)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -48,49 +110,50 @@ jobs:
           cd toolchain-mipsel
           sh dl_toolchain.sh
 
-      - name: Build firmware targets
+      - name: Build ${{ matrix.target }}
         run: |
-          TARGETS="${{ github.event.inputs.targets || 'MI-R3P-breed' }}"
+          TARGET="${{ matrix.target }}"
+          MAX_SAFE_SIZE="${{ matrix.max_safe_size }}"
           cd trunk
           sudo mkdir -p ${images_dir}
           sudo chmod 777 ${images_dir}
-          MAX_SAFE_SIZE=24117248
-          for m in $TARGETS; do
-            echo "=== Building $m ==="
-            fakeroot ./build_firmware_modify "$m"
-            echo "=== Verifying VI.dict copyright substitution ==="
-            grep -q "VĂN KHÁNH" romfs/www/VI.dict || { echo "ERROR: VĂN KHÁNH missing in romfs/www/VI.dict!"; exit 1; }
-            if grep -q "ZVCOPYRVZ" romfs/www/VI.dict; then
-              echo "ERROR: ZVCOPYRVZ was NOT replaced in romfs/www/VI.dict!"
-              exit 1
-            fi
-            TRX_FILE=$(ls -1 images/*.trx | head -n 1)
-            TRX_SIZE=$(stat -c %s "$TRX_FILE")
-            echo "Built $m: $TRX_FILE ($TRX_SIZE bytes, max safe $MAX_SAFE_SIZE bytes)"
-            if [ "$TRX_SIZE" -gt "$MAX_SAFE_SIZE" ]; then
-              echo "ERROR: $TRX_FILE ($TRX_SIZE bytes) exceeds MI-R3P 24MB MTD firmware partition safe limit ($MAX_SAFE_SIZE bytes)!"
-              exit 1
-            fi
-            cp -f "$TRX_FILE" "${images_dir}/${m}_VanKhanh_VI.trx"
-            ./clear_tree >/dev/null 2>&1 || true
-          done
 
-      - name: Package firmware images
-        run: |
-          cd ${images_dir}
-          ls -lh
-          md5sum *.trx | tee md5sum.txt
-          GIT_VERSION=$(git rev-parse --short=7 HEAD 2>/dev/null || echo "custom")
-          IMAGE_NAME="Padavan_MI-R3P_VanKhanh_VI_${GIT_VERSION}"
-          7z a -mx=9 "${IMAGE_NAME}.7z" *.trx md5sum.txt
-          echo "IMAGE_NAME=${IMAGE_NAME}" >> $GITHUB_ENV
+          echo "=== Building ${TARGET} (${{ matrix.desc }}) ==="
+          fakeroot ./build_firmware_modify "${TARGET}"
 
-      - name: Upload firmware (.trx & .7z) to Artifact
+          echo "=== Verifying VI.dict copyright substitution ==="
+          grep -q "VĂN KHÁNH" romfs/www/VI.dict || { echo "ERROR: VĂN KHÁNH missing in romfs/www/VI.dict!"; exit 1; }
+          if grep -q "ZVCOPYRVZ" romfs/www/VI.dict; then
+            echo "ERROR: ZVCOPYRVZ was NOT replaced in romfs/www/VI.dict!"
+            exit 1
+          fi
+
+          TRX_FILE=$(ls -1 images/*.trx | head -n 1)
+          TRX_SIZE=$(stat -c %s "$TRX_FILE")
+          TRX_MB=$(awk "BEGIN {printf \"%.2f\", $TRX_SIZE/1048576}")
+          MAX_MB=$(awk "BEGIN {printf \"%.2f\", $MAX_SAFE_SIZE/1048576}")
+          echo "Built ${TARGET}: $TRX_FILE (${TRX_MB} MB / max safe ${MAX_MB} MB)"
+          if [ "$TRX_SIZE" -gt "$MAX_SAFE_SIZE" ]; then
+            echo "ERROR: $TRX_FILE (${TRX_MB} MB) exceeds safe flash limit (${MAX_MB} MB)!"
+            exit 1
+          fi
+
+          OUT_TRX="${images_dir}/${TARGET}_VanKhanh_VI.trx"
+          cp -f "$TRX_FILE" "$OUT_TRX"
+          cd "${images_dir}"
+          md5sum "${TARGET}_VanKhanh_VI.trx" | tee md5sum.txt
+          MD5_HASH=$(awk '{print $1}' md5sum.txt)
+
+          echo "### ${TARGET} — ${{ matrix.desc }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- File: \`${TARGET}_VanKhanh_VI.trx\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Size: **${TRX_MB} MB** (\`${TRX_SIZE}\` bytes, limit ${MAX_MB} MB)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- MD5: \`${MD5_HASH}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ${{ matrix.target }} firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.IMAGE_NAME }}
+          name: Padavan_${{ matrix.target }}_VanKhanh_VI
           path: |
-            ${{ env.images_dir }}/*.trx
-            ${{ env.images_dir }}/*.7z
+            ${{ env.images_dir }}/${{ matrix.target }}_VanKhanh_VI.trx
             ${{ env.images_dir }}/md5sum.txt
           retention-days: 30
