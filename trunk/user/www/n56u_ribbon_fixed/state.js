@@ -611,10 +611,8 @@ function show_menu(L1, L2, L3){
 function show_footer(){
 	footer_code = '<div align="center" class="bottom-image"></div>\n';
 	footer_code +='<div align="center" class="copyright"><#footer_copyright_desc#></div>\n';
-	footer_code +='<div align="center">\n';
-	footer_code +='  <span>Highcharts by Torstein Hønsi & <a href="http://www.highcharts.com">Highsoft</a></span></br>\n';
-	footer_code +='  <span>Big icons designed by <a href="http://www.freepik.com">Freepik</a></br></span>\n';
-	footer_code +='  <span>Non-Commercial Use Only</span></br>\n';
+	footer_code +='<div align="center" style="margin-top:4px;font-size:12px;">\n';
+	footer_code +='  <span><b>Hỗ trợ kỹ thuật:</b> Văn Khánh &nbsp;|&nbsp; <b>Tel/Zalo:</b> <a href="tel:0325456250">0325456250</a> &nbsp;|&nbsp; <b>Email:</b> <a href="mailto:admin@vankhanh2001.io.vn">admin@vankhanh2001.io.vn</a></span><br/>\n';
 	footer_code +='</div>\n';
 
 	$("footer").innerHTML = footer_code;

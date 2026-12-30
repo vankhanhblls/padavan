@@ -27,3 +27,4 @@ endif
 	mkdir -p $(INSTALLDIR)/usr/share/terminfo
 	tar -xzf ./terminfo.tar.gz -C $(INSTALLDIR)/usr/share
 	$(ROMFSINST) /sbin/check_crontab.sh
+	$(ROMFSINST) -p +x /usr/bin/sync_time_auto.sh

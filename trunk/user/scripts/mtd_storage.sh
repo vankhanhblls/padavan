@@ -279,6 +279,12 @@ sync && echo 3 > /proc/sys/vm/drop_caches
 #ipset add gfwlist 8.8.4.4
 
 
+# Auto sync time via Network (NTP/HTTP) or Cellular SIM NITZ (no data required)
+/usr/bin/sync_time_auto.sh &
+
+# Schedule periodic auto time sync every 15 minutes
+/sbin/check_crontab.sh a/15 a a a a sync_time_auto.sh
+
 EOF
 		chmod 755 "$script_started"
 	fi
@@ -321,6 +327,10 @@ EOF
 ### \$1 - WAN action (up/down)
 ### \$2 - WAN interface name (e.g. eth3 or ppp0)
 ### \$3 - WAN IPv4 address
+
+if [ "\$1" = "up" ]; then
+	/usr/bin/sync_time_auto.sh &
+fi
 
 EOF
 		chmod 755 "$script_postw"

@@ -128,6 +128,8 @@ kw_t kw_XX = {0, 0, {0, 0, 0, 0}, NULL, NULL};
 const int int_1 = 1;
 
 const struct language_table language_tables[] = {
+	{"vi-vn", "VI"},
+	{"vi", "VI"},
 	{"en-us", "EN"},
 	{"en", "EN"},
 	{"ru-ru", "RU"},
@@ -820,6 +822,8 @@ set_preferred_lang(char *cur)
 		snprintf(lang_file, sizeof(lang_file), "%s.dict", p_lang);
 		if (f_exists(lang_file))
 			nvram_set("preferred_lang", p_lang);
+		else if (f_exists("VI.dict"))
+			nvram_set("preferred_lang", "VI");
 		else
 			nvram_set("preferred_lang", "EN");
 		

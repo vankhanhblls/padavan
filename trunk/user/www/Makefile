@@ -9,7 +9,7 @@ include $(ROOTDIR)/user/shared/boards.mk
 PROJECT_HOME_URL="https:\/\/bitbucket.org\/padavan\/rt-n56u\/"
 PROJECT_HOME_URL_MOD="https:\/\/github.com\/hanwckf\/rt-n56u\/"
 
-LABEL_COPYRIGHT_TEXT='© 2011-2021 <a href="https:\/\/bitbucket.org\/padavan\/rt-n56u" target="blank">Padavan<\/a> \& N56U project community \& by <a href="https:\/\/github.com\/hanwckf\/rt-n56u" target="blank">hanwckf<\/a>'
+LABEL_COPYRIGHT_TEXT='Hỗ trợ kỹ thuật: <b>Văn Khánh</b> | Tel/Zalo: <a href="tel:0325456250">0325456250</a> | Email: <a href="mailto:admin@vankhanh2001.io.vn">admin@vankhanh2001.io.vn</a> — Padavan Firmware'
 
 BOARD_PATTERN=s/ZVMODELVZ/$(CONFIG_FIRMWARE_PRODUCT_ID)/g
 COPYR_PATTERN=s/ZVCOPYRVZ/$(LABEL_COPYRIGHT_TEXT)/g
@@ -111,6 +111,14 @@ ifeq ($(CONFIG_FIRMWARE_INCLUDE_LANG_UK),y)
 	sed $(BOARD_PATTERN) -i $(ROMFS_DIR)/www/UK.dict
 	sed $(COPYR_PATTERN) -i $(ROMFS_DIR)/www/UK.dict
 	sed $(DWURL_PATTERN) -i $(ROMFS_DIR)/www/UK.dict
+endif
+ifeq ($(CONFIG_FIRMWARE_INCLUDE_LANG_VI),y)
+	echo "LANG_VI=Tiếng Việt" >> $(ROMFS_DIR)/www/EN.header
+	cp dict/VI.dict $(ROMFS_DIR)/www
+	sed $(BOARD_PATTERN) -i $(ROMFS_DIR)/www/VI.dict
+	sed $(COPYR_PATTERN) -i $(ROMFS_DIR)/www/VI.dict
+	sed $(DWURL_PATTERN) -i $(ROMFS_DIR)/www/VI.dict
+	sed $(DWURL_MOD_PATTERN) -i $(ROMFS_DIR)/www/VI.dict
 endif
 ifeq ($(CONFIG_FIRMWARE_INCLUDE_LANG_CN),y)
 	echo "LANG_CN=简体中文" >> $(ROMFS_DIR)/www/EN.header
