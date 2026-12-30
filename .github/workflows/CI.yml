@@ -41,10 +41,18 @@ jobs:
           cd trunk
           sudo mkdir -p ${images_dir}
           sudo chmod 777 ${images_dir}
+          MAX_SAFE_SIZE=24117248
           for m in $TARGETS; do
             echo "=== Building $m ==="
             fakeroot ./build_firmware_modify "$m"
-            cp -f images/*.trx "${images_dir}/${m}_VanKhanh_VI.trx"
+            TRX_FILE=$(ls -1 images/*.trx | head -n 1)
+            TRX_SIZE=$(stat -c %s "$TRX_FILE")
+            echo "Built $m: $TRX_FILE ($TRX_SIZE bytes, max safe $MAX_SAFE_SIZE bytes)"
+            if [ "$TRX_SIZE" -gt "$MAX_SAFE_SIZE" ]; then
+              echo "ERROR: $TRX_FILE ($TRX_SIZE bytes) exceeds MI-R3P 24MB MTD firmware partition safe limit ($MAX_SAFE_SIZE bytes)!"
+              exit 1
+            fi
+            cp -f "$TRX_FILE" "${images_dir}/${m}_VanKhanh_VI.trx"
             ./clear_tree >/dev/null 2>&1 || true
           done
 
