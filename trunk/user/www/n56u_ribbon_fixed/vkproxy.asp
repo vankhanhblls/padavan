@@ -28,15 +28,20 @@
 .vk-dot-on { background: #27ae60; }
 .vk-dot-off { background: #95a5a6; }
 .vk-card { background: #f9fafb; border: 1px solid #ddd; border-radius: 4px; padding: 10px 12px; margin-bottom: 10px; }
-.vk-table th, .vk-table td { vertical-align: middle !important; font-size: 12px; padding: 5px 6px !important; }
-.vk-select { width: 100%; max-width: 215px; margin-bottom: 0 !important; font-size: 12px; height: 26px; padding: 2px 4px; }
-.vk-mode { width: 150px; margin-bottom: 0 !important; font-size: 12px; height: 26px; padding: 2px 4px; }
+.vk-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 10px; }
+.vk-table { width: 100%; max-width: 100%; margin-bottom: 0 !important; }
+.vk-table th, .vk-table td { vertical-align: middle !important; font-size: 11px; padding: 4px 4px !important; line-height: 1.3; }
+.vk-dev-cell { max-width: 145px; word-break: break-word; }
+.vk-select { width: 100%; max-width: 155px; min-width: 110px; margin-bottom: 0 !important; font-size: 11px; height: 24px; padding: 1px 2px; box-sizing: border-box; }
+.vk-mode { width: 112px; max-width: 100%; margin-bottom: 0 !important; font-size: 11px; height: 24px; padding: 1px 2px; box-sizing: border-box; }
+.vk-g-mode { width: 165px; margin-bottom: 0 !important; font-size: 12px; height: 26px; padding: 2px 4px; }
+.vk-g-select { width: 215px; max-width: 100%; margin-bottom: 0 !important; font-size: 12px; height: 26px; padding: 2px 4px; }
 .vk-toast { display:none; padding: 8px 12px; border-radius: 4px; margin-bottom: 10px; font-weight: bold; }
 .vk-toast-ok { background: #dff0d8; color: #3c763d; border: 1px solid #d6e9c6; }
 .vk-toast-err { background: #f2dede; color: #a94442; border: 1px solid #ebccd1; }
 .vk-log { width: 98%; height: 200px; font-family: monospace; font-size: 11px; background: #1e1e1e; color: #d4d4d4; padding: 8px; }
-.vk-chk-col { text-align: center !important; white-space: nowrap; }
-.vk-small { font-size: 11px; color: #666; }
+.vk-chk-col { text-align: center !important; white-space: nowrap; width: 44px; }
+.vk-small { font-size: 10.5px; color: #666; line-height: 1.25; }
 .vk-embed-body { background: #fff !important; padding: 6px !important; margin: 0 !important; }
 </style>
 
@@ -191,14 +196,14 @@ function renderDevices(devs, nodes) {
 			nodeOpts += '<option value="' + escHtml(n.id) + '"' + sel + '>' + escHtml(tag) + '</option>';
 		}
 
-		var defHintHtml = '<div id="ddh_' + macId + '" class="vk-small" style="margin-top:2px;color:#2980b9;' + (mode==='default'?'':'display:none;') + '">↳ Theo mặc định: <b>' + escHtml(defDesc) + '</b></div>';
+		var defHintHtml = '<div id="ddh_' + macId + '" class="vk-small" style="margin-top:2px;color:#2980b9;word-break:break-word;' + (mode==='default'?'':'display:none;') + '">↳ Theo: <b>' + escHtml(defDesc) + '</b></div>';
 
 		tbody.append('<tr id="dev_row_' + macId + '">' +
-			'<td>' + dot + '<b>' + escHtml(d.hostname) + '</b><div class="vk-small">' + escHtml(d.ip || '-') + ' | ' + escHtml(d.mac) + '</div></td>' +
+			'<td class="vk-dev-cell">' + dot + '<b>' + escHtml(d.hostname) + '</b><div class="vk-small">' + escHtml(d.ip || '-') + '<br>' + escHtml(d.mac) + '</div></td>' +
 			'<td><select class="vk-mode" id="dm_' + macId + '" onchange="onDevModeChange(\'' + macId + '\')">' +
-				'<option value="default"' + (mode==='default'?' selected':'') + '>Theo mạng mặc định</option>' +
-				'<option value="proxy"' + (mode==='proxy'?' selected':'') + '>Dùng VPN / Proxy riêng</option>' +
-				'<option value="direct"' + (mode==='direct'?' selected':'') + '>Mạng gốc (Trực tiếp)</option>' +
+				'<option value="default"' + (mode==='default'?' selected':'') + '>Theo mặc định</option>' +
+				'<option value="proxy"' + (mode==='proxy'?' selected':'') + '>Proxy riêng</option>' +
+				'<option value="direct"' + (mode==='direct'?' selected':'') + '>Mạng gốc</option>' +
 				'<option value="block"' + (mode==='block'?' selected':'') + '>Ngắt mạng</option>' +
 			'</select></td>' +
 			'<td><select class="vk-select" id="dn_' + macId + '" ' + (mode!=='proxy'?'disabled':'') + '>' + nodeOpts + '</select>' + defHintHtml + '</td>' +
@@ -206,7 +211,7 @@ function renderDevices(devs, nodes) {
 			'<td class="vk-chk-col"><input type="checkbox" id="dw_' + macId + '" ' + (d.block_webrtc?'checked':'') + ' title="Chặn rò rỉ địa chỉ IP thật qua trình duyệt (WebRTC)"></td>' +
 			'<td class="vk-chk-col"><input type="checkbox" id="di_' + macId + '" ' + (d.isolate?'checked':'') + ' title="Không cho thiết bị này nhìn thấy các thiết bị khác trong mạng"></td>' +
 			'<td class="vk-chk-col"><input type="checkbox" id="da_' + macId + '" ' + (d.block_admin_ui?'checked':'') + ' title="Chặn thiết bị này mở trang cài đặt router"></td>' +
-			'<td><button type="button" class="btn btn-mini btn-primary" onclick="saveDevice(\'' + escHtml(d.mac) + '\',\'' + escHtml(d.hostname) + '\',\'' + escHtml(d.ip) + '\')">Áp dụng</button></td>' +
+			'<td style="text-align:center;white-space:nowrap;"><button type="button" class="btn btn-mini btn-primary" onclick="saveDevice(\'' + escHtml(d.mac) + '\',\'' + escHtml(d.hostname) + '\',\'' + escHtml(d.ip) + '\')">Lưu</button></td>' +
 		'</tr>');
 	}
 }
@@ -529,34 +534,36 @@ function vkBoot() {
 								</div>
 								<div>
 									<b>Mặc định cho thiết bị mới:</b>
-									<select id="g_def_mode" class="vk-mode" onchange="$j('#g_def_node').toggle($j(this).val()==='proxy')">
+									<select id="g_def_mode" class="vk-g-mode" onchange="$j('#g_def_node').toggle($j(this).val()==='proxy')">
 										<option value="direct">Mạng gốc (Trực tiếp)</option>
 										<option value="proxy">Dùng VPN / Proxy mặc định</option>
 										<option value="block">Ngắt mạng</option>
 									</select>
-									<select id="g_def_node" class="vk-select" style="display:none;"></select>
+									<select id="g_def_node" class="vk-g-select" style="display:none;"></select>
 									<button type="button" class="btn btn-small btn-success" onclick="saveGlobal()" style="margin-left:8px;">Lưu cài đặt chung</button>
 								</div>
 								<div class="vk-small" style="margin-top:6px;">
-									* Thiết bị để chế độ <b>"Theo mạng mặc định"</b> sẽ tự động chạy theo tùy chọn phía trên. Thiết bị chọn <b>"Dùng VPN / Proxy riêng"</b> sẽ chạy độc lập, đổi Proxy không ảnh hưởng máy khác và không lộ IP/DNS gốc.
+									* Thiết bị để chế độ <b>"Theo mặc định"</b> sẽ tự động chạy theo tùy chọn phía trên. Thiết bị chọn <b>"Proxy riêng"</b> sẽ chạy độc lập, đổi Proxy không ảnh hưởng máy khác và không lộ IP/DNS gốc.
 								</div>
 							</div>
 
-							<table class="table table-bordered table-striped vk-table" id="tbl_devices">
-								<thead>
-									<tr>
-										<th>Thiết bị (IP / MAC)</th>
-										<th>Chế độ mạng</th>
-										<th>Máy chủ VPN / Proxy</th>
-										<th class="vk-chk-col" title="Chặn rò rỉ IP gốc khi chuyển hoặc mất kết nối Proxy">Chống lộ IP</th>
-										<th class="vk-chk-col" title="Chặn rò rỉ IP qua WebRTC">WebRTC</th>
-										<th class="vk-chk-col" title="Ngăn thiết bị nhìn thấy nhau trong mạng LAN">Cô lập</th>
-										<th class="vk-chk-col" title="Chặn truy cập trang quản trị router">Chặn Admin</th>
-										<th>Lưu</th>
-									</tr>
-								</thead>
-								<tbody><tr><td colspan="8" style="text-align:center;color:#777;">Đang tải danh sách thiết bị...</td></tr></tbody>
-							</table>
+							<div class="vk-table-wrap">
+								<table class="table table-bordered table-striped vk-table" id="tbl_devices">
+									<thead>
+										<tr>
+											<th>Thiết bị</th>
+											<th>Chế độ</th>
+											<th>Máy chủ VPN / Proxy</th>
+											<th class="vk-chk-col" title="Chặn rò rỉ IP gốc khi chuyển hoặc mất kết nối Proxy">Chống lộ</th>
+											<th class="vk-chk-col" title="Chặn rò rỉ IP qua WebRTC">WebRTC</th>
+											<th class="vk-chk-col" title="Ngăn thiết bị nhìn thấy nhau trong mạng LAN">Cô lập</th>
+											<th class="vk-chk-col" title="Chặn truy cập trang quản trị router">Admin</th>
+											<th style="text-align:center;width:46px;">Lưu</th>
+										</tr>
+									</thead>
+									<tbody><tr><td colspan="8" style="text-align:center;color:#777;">Đang tải danh sách thiết bị...</td></tr></tbody>
+								</table>
+							</div>
 
 							<div class="vk-card">
 								<b>Thêm thiết bị theo MAC:</b>
@@ -589,18 +596,20 @@ function vkBoot() {
 								<input type="text" id="node_filter" placeholder="Tìm nhanh theo tên, loại, IP, quốc gia..." style="width:300px;margin-bottom:0;" onkeyup="if(vkData) renderNodes(vkData.config.nodes||[])">
 							</div>
 
-							<table class="table table-bordered table-striped vk-table" id="tbl_nodes">
-								<thead>
-									<tr>
-										<th>Tên / Máy chủ</th>
-										<th>Loại</th>
-										<th>Trạng thái / Ping</th>
-										<th>IP thoát / Quốc gia / Nhà mạng</th>
-										<th>Thao tác</th>
-									</tr>
-								</thead>
-								<tbody></tbody>
-							</table>
+							<div class="vk-table-wrap">
+								<table class="table table-bordered table-striped vk-table" id="tbl_nodes">
+									<thead>
+										<tr>
+											<th>Tên / Máy chủ</th>
+											<th>Loại</th>
+											<th>Trạng thái / Ping</th>
+											<th>IP thoát / Quốc gia / Nhà mạng</th>
+											<th>Thao tác</th>
+										</tr>
+									</thead>
+									<tbody></tbody>
+								</table>
+							</div>
 						</div>
 
 						<!-- TAB 3: SUBSCRIPTIONS -->
@@ -613,12 +622,14 @@ function vkBoot() {
 									<button type="button" class="btn btn-small btn-primary" onclick="addSub()">Tải &amp; Lưu</button>
 								</div>
 							</div>
-							<table class="table table-bordered table-striped vk-table" id="tbl_subs">
-								<thead>
-									<tr><th>Tên gói</th><th>Đường dẫn</th><th>Số máy chủ</th><th>Cập nhật</th><th>Thao tác</th></tr>
-								</thead>
-								<tbody></tbody>
-							</table>
+							<div class="vk-table-wrap">
+								<table class="table table-bordered table-striped vk-table" id="tbl_subs">
+									<thead>
+										<tr><th>Tên gói</th><th>Đường dẫn</th><th>Số máy chủ</th><th>Cập nhật</th><th>Thao tác</th></tr>
+									</thead>
+									<tbody></tbody>
+								</table>
+							</div>
 						</div>
 
 						<!-- TAB 4: LOGS -->

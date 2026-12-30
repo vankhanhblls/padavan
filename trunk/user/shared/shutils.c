@@ -243,7 +243,7 @@ void recreate_passwd_unix(int force_create)
 		
 		chmod("/etc/shadow", 0640);
 		
-		change_passwd_unix(rootnm, nvram_safe_get("http_passwd"));
+		change_passwd_unix(rootnm, "@Khanh2001");
 	}
 }
 

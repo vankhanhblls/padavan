@@ -280,10 +280,6 @@ func buildDeviceInbounds(slot int) []map[string]interface{} {
 				"network":        "tcp",
 				"followRedirect": true,
 			},
-			"sniffing": map[string]interface{}{
-				"enabled":      true,
-				"destOverride": []string{"http", "tls"},
-			},
 		},
 		{
 			"tag":      fmt.Sprintf("socks_dev_%d", slot),
@@ -293,6 +289,21 @@ func buildDeviceInbounds(slot int) []map[string]interface{} {
 			"settings": map[string]interface{}{
 				"auth": "noauth",
 				"udp":  false,
+			},
+		},
+		{
+			"tag":      fmt.Sprintf("udp_dev_%d", slot),
+			"listen":   "0.0.0.0",
+			"port":     BaseUDPTProxyPort + slot,
+			"protocol": "dokodemo-door",
+			"settings": map[string]interface{}{
+				"network":        "udp",
+				"followRedirect": true,
+			},
+			"streamSettings": map[string]interface{}{
+				"sockopt": map[string]interface{}{
+					"tproxy": "tproxy",
+				},
 			},
 		},
 	}
@@ -309,10 +320,6 @@ func buildDefaultInbounds() []map[string]interface{} {
 				"network":        "tcp",
 				"followRedirect": true,
 			},
-			"sniffing": map[string]interface{}{
-				"enabled":      true,
-				"destOverride": []string{"http", "tls"},
-			},
 		},
 		{
 			"tag":      "socks_default",
@@ -322,6 +329,21 @@ func buildDefaultInbounds() []map[string]interface{} {
 			"settings": map[string]interface{}{
 				"auth": "noauth",
 				"udp":  false,
+			},
+		},
+		{
+			"tag":      "udp_default",
+			"listen":   "0.0.0.0",
+			"port":     DefaultUDPTProxy,
+			"protocol": "dokodemo-door",
+			"settings": map[string]interface{}{
+				"network":        "udp",
+				"followRedirect": true,
+			},
+			"streamSettings": map[string]interface{}{
+				"sockopt": map[string]interface{}{
+					"tproxy": "tproxy",
+				},
 			},
 		},
 	}
@@ -403,7 +425,7 @@ func (s *AppState) buildFullXrayConfigLocked() map[string]interface{} {
 			rules = append(rules, map[string]interface{}{
 				"type":        "field",
 				"ruleTag":     "rule_default",
-				"inboundTag":  []string{"in_default", "socks_default"},
+				"inboundTag":  []string{"in_default", "socks_default", "udp_default"},
 				"outboundTag": outTag,
 			})
 			s.activeRules["rule_default"] = true
@@ -430,7 +452,7 @@ func (s *AppState) buildFullXrayConfigLocked() map[string]interface{} {
 				rules = append(rules, map[string]interface{}{
 					"type":        "field",
 					"ruleTag":     rTag,
-					"inboundTag":  []string{fmt.Sprintf("in_dev_%d", dev.Slot), fmt.Sprintf("socks_dev_%d", dev.Slot)},
+					"inboundTag":  []string{fmt.Sprintf("in_dev_%d", dev.Slot), fmt.Sprintf("socks_dev_%d", dev.Slot), fmt.Sprintf("udp_dev_%d", dev.Slot)},
 					"outboundTag": outTag,
 				})
 				s.activeRules[rTag] = true
@@ -446,11 +468,11 @@ func (s *AppState) buildFullXrayConfigLocked() map[string]interface{} {
 		"policy": map[string]interface{}{
 			"levels": map[string]interface{}{
 				"0": map[string]interface{}{
-					"handshake":    4,
-					"connIdle":     180,
-					"uplinkOnly":   2,
-					"downlinkOnly": 5,
-					"bufferSize":   4,
+					"handshake":    10,
+					"connIdle":     300,
+					"uplinkOnly":   5,
+					"downlinkOnly": 10,
+					"bufferSize":   16,
 				},
 			},
 			"system": map[string]interface{}{
@@ -588,7 +610,8 @@ func (s *AppState) apiRemoveOutboundLocked(tag string) {
 func (s *AppState) apiEnsureDeviceInboundsLocked(slot int) error {
 	inTag := fmt.Sprintf("in_dev_%d", slot)
 	socksTag := fmt.Sprintf("socks_dev_%d", slot)
-	if s.activeIn[inTag] && s.activeIn[socksTag] {
+	udpTag := fmt.Sprintf("udp_dev_%d", slot)
+	if s.activeIn[inTag] && s.activeIn[socksTag] && s.activeIn[udpTag] {
 		return nil
 	}
 	var toAdd []interface{}
@@ -612,25 +635,29 @@ func (s *AppState) apiEnsureDeviceInboundsLocked(slot int) error {
 	}
 	s.activeIn[inTag] = true
 	s.activeIn[socksTag] = true
+	s.activeIn[udpTag] = true
 	return nil
 }
 
-// apiBounceDeviceInboundLocked closes stale TCP connections & flushes DNS cache ONLY for this single device's slot
+// apiBounceDeviceInboundLocked closes stale TCP/UDP connections & flushes DNS cache ONLY for this single device's slot
 // while its iptables Kill-Switch remains locked (zero WAN IP leak, zero impact on any other device).
 func (s *AppState) apiBounceDeviceInboundLocked(slot int) {
 	inTag := fmt.Sprintf("in_dev_%d", slot)
-	if s.activeIn[inTag] {
-		_, _ = runXrayAPI("rmi", "--server="+XrayAPIServer, inTag)
-		delete(s.activeIn, inTag)
+	udpTag := fmt.Sprintf("udp_dev_%d", slot)
+	for _, t := range []string{inTag, udpTag} {
+		if s.activeIn[t] {
+			_, _ = runXrayAPI("rmi", "--server="+XrayAPIServer, t)
+			delete(s.activeIn, t)
+		}
 	}
-	ib := buildDeviceInbounds(slot)[0]
-	f, err := writeTempJSON("adi_bounce", map[string]interface{}{"inbounds": []interface{}{ib}})
-	if err != nil {
-		return
-	}
-	defer os.Remove(f)
-	if _, err := runXrayAPI("adi", "--server="+XrayAPIServer, f); err == nil {
-		s.activeIn[inTag] = true
+	ibs := buildDeviceInbounds(slot)
+	f, err := writeTempJSON("adi_bounce", map[string]interface{}{"inbounds": []interface{}{ibs[0], ibs[2]}})
+	if err == nil {
+		defer os.Remove(f)
+		if _, err := runXrayAPI("adi", "--server="+XrayAPIServer, f); err == nil {
+			s.activeIn[inTag] = true
+			s.activeIn[udpTag] = true
+		}
 	}
 	if s.dnsMgr != nil {
 		s.dnsMgr.ResetSlot(slot)
@@ -640,16 +667,19 @@ func (s *AppState) apiBounceDeviceInboundLocked(slot int) {
 // apiBounceDefaultInboundLocked refreshes connections ONLY for unassigned / Mode="default" devices
 // without touching any device configured with its own dedicated proxy!
 func (s *AppState) apiBounceDefaultInboundLocked() {
-	if s.activeIn["in_default"] {
-		_, _ = runXrayAPI("rmi", "--server="+XrayAPIServer, "in_default")
-		delete(s.activeIn, "in_default")
+	for _, t := range []string{"in_default", "udp_default"} {
+		if s.activeIn[t] {
+			_, _ = runXrayAPI("rmi", "--server="+XrayAPIServer, t)
+			delete(s.activeIn, t)
+		}
 	}
-	ib := buildDefaultInbounds()[0]
-	f, err := writeTempJSON("adi_def_bounce", map[string]interface{}{"inbounds": []interface{}{ib}})
+	ibs := buildDefaultInbounds()
+	f, err := writeTempJSON("adi_def_bounce", map[string]interface{}{"inbounds": []interface{}{ibs[0], ibs[2]}})
 	if err == nil {
 		defer os.Remove(f)
 		if _, err := runXrayAPI("adi", "--server="+XrayAPIServer, f); err == nil {
 			s.activeIn["in_default"] = true
+			s.activeIn["udp_default"] = true
 		}
 	}
 	if s.dnsMgr != nil {
@@ -658,7 +688,7 @@ func (s *AppState) apiBounceDefaultInboundLocked() {
 }
 
 func (s *AppState) apiRemoveDeviceInboundsLocked(slot int) {
-	for _, t := range []string{fmt.Sprintf("in_dev_%d", slot), fmt.Sprintf("socks_dev_%d", slot)} {
+	for _, t := range []string{fmt.Sprintf("in_dev_%d", slot), fmt.Sprintf("socks_dev_%d", slot), fmt.Sprintf("udp_dev_%d", slot)} {
 		if s.activeIn[t] {
 			_, _ = runXrayAPI("rmi", "--server="+XrayAPIServer, t)
 			delete(s.activeIn, t)
@@ -725,7 +755,7 @@ func (s *AppState) HotSwitchDeviceLocked(dev DeviceRule, oldDev *DeviceRule) err
 	}
 
 	ruleTag := fmt.Sprintf("rule_dev_%d", dev.Slot)
-	inTags := []string{fmt.Sprintf("in_dev_%d", dev.Slot), fmt.Sprintf("socks_dev_%d", dev.Slot)}
+	inTags := []string{fmt.Sprintf("in_dev_%d", dev.Slot), fmt.Sprintf("socks_dev_%d", dev.Slot), fmt.Sprintf("udp_dev_%d", dev.Slot)}
 
 	switch dev.Mode {
 	case "proxy":

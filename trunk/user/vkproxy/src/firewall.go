@@ -60,9 +60,28 @@ func getRouterLANInfo() (ip string, subnet string, br0MAC string) {
 }
 
 func ensureKernelModules() {
-	for _, mod := range []string{"ipt_REDIRECT", "xt_REDIRECT", "ebtables", "ebtable_filter", "ebt_ip", "ebt_arp"} {
+	for _, mod := range []string{
+		"ipt_REDIRECT", "xt_REDIRECT",
+		"iptable_mangle", "nf_tproxy_core", "xt_TPROXY", "xt_socket",
+		"ebtables", "ebtable_filter", "ebt_ip", "ebt_arp",
+	} {
 		_ = runCmd("modprobe", mod)
 	}
+}
+
+func ensureTProxyRouting(active bool) bool {
+	_ = runCmd("ip", "rule", "del", "fwmark", "1", "table", "100")
+	if !active {
+		_ = runCmd("ip", "route", "flush", "table", "100")
+		return false
+	}
+	if err := runCmd("ip", "rule", "add", "fwmark", "1", "table", "100"); err != nil {
+		return false
+	}
+	if err := runCmd("ip", "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", "100"); err != nil {
+		return false
+	}
+	return true
 }
 
 func ensureNoHWNatBypass(active bool) {
@@ -95,6 +114,7 @@ func (s *AppState) applyFirewallLocked() error {
 	}
 
 	natNew := "VKPROXY_NAT_" + newTag
+	mangleNew := "VKPROXY_MANGLE_" + newTag
 	fwdNew := "VKPROXY_FWD_" + newTag
 	inNew := "VKPROXY_IN_" + newTag
 	fwd6New := "VKPROXY_FWD6_" + newTag
@@ -108,6 +128,13 @@ func (s *AppState) applyFirewallLocked() error {
 	_ = runCmd("iptables", "-t", "filter", "-F", fwdNew)
 	_ = runCmd("iptables", "-t", "filter", "-N", inNew)
 	_ = runCmd("iptables", "-t", "filter", "-F", inNew)
+
+	// Prepare fresh inactive mangle chain for UDP TPROXY (supports Dahua DMSS P2P, UltraViewer UDP 2112, VoIP/Games)
+	mangleOK := (runCmd("iptables", "-t", "mangle", "-L", "PREROUTING") == nil)
+	if mangleOK {
+		_ = runCmd("iptables", "-t", "mangle", "-N", mangleNew)
+		_ = runCmd("iptables", "-t", "mangle", "-F", mangleNew)
+	}
 
 	// Prepare fresh inactive IPv6 chains (prevents IPv6 & DNSv6 leaks!)
 	ip6OK := (runCmd("ip6tables", "-t", "filter", "-L", "FORWARD") == nil)
@@ -126,6 +153,7 @@ func (s *AppState) applyFirewallLocked() error {
 
 	hasActiveProxyOrKill := false
 	hasAnyIsolated := false
+	hasUDPProxy := false
 
 	// On Mesh Node (AP Bridge mode), disable proxy firewall rules so Master owns all routing!
 	meshIsNode := (s.cfg.Mesh.Role == "node")
@@ -276,6 +304,7 @@ func (s *AppState) applyFirewallLocked() error {
 		case "proxy":
 			if s.cfg.DefaultNodeID != "" {
 				hasActiveProxyOrKill = true
+				hasUDPProxy = true
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-d", lanSubnet, "-j", "RETURN")
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-p", "tcp", "-j", "REDIRECT", "--to-ports", fmt.Sprintf("%d", DefaultRedir))
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-p", "udp", "--dport", "53", "-j", "DROP")
@@ -299,6 +328,57 @@ func (s *AppState) applyFirewallLocked() error {
 				_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "tcp", "--dport", "53", "-j", "DROP")
 			}
 		}
+
+		// =========================================================================
+		// PHASE 4: MANGLE UDP TPROXY (DMSS P2P Camera, UltraViewer UDP 2112, etc.)
+		// NEVER touches UDP 53 (DNS stays on zero-leak DoH proxy), QUIC 443, DoQ 853, DHCP, or LAN!
+		// =========================================================================
+		if mangleOK {
+			for _, dev := range s.cfg.Devices {
+				if dev.Mode == "proxy" && dev.Slot > 0 {
+					hasUDPProxy = true
+					break
+				}
+			}
+			if hasUDPProxy && ensureTProxyRouting(true) {
+				_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-d", lanIP, "-j", "RETURN")
+				_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-d", lanSubnet, "-j", "RETURN")
+				_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-d", "127.0.0.0/8", "-j", "RETURN")
+				_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-d", "224.0.0.0/4", "-j", "RETURN")
+				_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-d", "255.255.255.255/32", "-j", "RETURN")
+				_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-p", "udp", "-m", "multiport", "--dports", "53,67,68,443,853", "-j", "RETURN")
+
+				for _, dev := range s.cfg.Devices {
+					mac := strings.ToUpper(strings.TrimSpace(dev.MAC))
+					if mac == "" {
+						continue
+					}
+					if dev.BlockWebRTC || s.cfg.GlobalBlockWebRTC {
+						_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309", "-j", "RETURN")
+					}
+					switch dev.Mode {
+					case "direct", "block":
+						_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
+					case "proxy":
+						if dev.Slot > 0 {
+							udpPort := fmt.Sprintf("%d", BaseUDPTProxyPort+dev.Slot)
+							_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-j", "TPROXY", "--on-port", udpPort, "--tproxy-mark", "1/1")
+						}
+					}
+				}
+
+				if s.cfg.GlobalBlockWebRTC {
+					_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-p", "udp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309", "-j", "RETURN")
+				}
+				if s.cfg.DefaultMode == "proxy" && s.cfg.DefaultNodeID != "" {
+					_ = runCmd("iptables", "-t", "mangle", "-A", mangleNew, "-p", "udp", "-j", "TPROXY", "--on-port", fmt.Sprintf("%d", DefaultUDPTProxy), "--tproxy-mark", "1/1")
+				}
+			} else {
+				ensureTProxyRouting(false)
+			}
+		}
+	} else {
+		ensureTProxyRouting(false)
 	}
 
 	// Ensure hw_nat cannot bypass Kill-Switch/REDIRECT
@@ -308,6 +388,9 @@ func (s *AppState) applyFirewallLocked() error {
 	_ = runCmd("iptables", "-t", "filter", "-I", "FORWARD", "1", "-i", "br0", "-j", fwdNew)
 	_ = runCmd("iptables", "-t", "filter", "-I", "INPUT", "1", "-i", "br0", "-j", inNew)
 	_ = runCmd("iptables", "-t", "nat", "-I", "PREROUTING", "1", "-i", "br0", "-j", natNew)
+	if mangleOK {
+		_ = runCmd("iptables", "-t", "mangle", "-I", "PREROUTING", "1", "-i", "br0", "-j", mangleNew)
+	}
 	if ip6OK {
 		_ = runCmd("ip6tables", "-t", "filter", "-I", "FORWARD", "1", "-i", "br0", "-j", fwd6New)
 		_ = runCmd("ip6tables", "-t", "filter", "-I", "INPUT", "1", "-i", "br0", "-j", in6New)
@@ -319,6 +402,7 @@ func (s *AppState) applyFirewallLocked() error {
 	// Remove old chain jumps & delete old chains
 	if oldTag != "" {
 		oldNat := "VKPROXY_NAT_" + oldTag
+		oldMangle := "VKPROXY_MANGLE_" + oldTag
 		oldFwd := "VKPROXY_FWD_" + oldTag
 		oldIn := "VKPROXY_IN_" + oldTag
 		oldFwd6 := "VKPROXY_FWD6_" + oldTag
@@ -337,6 +421,13 @@ func (s *AppState) applyFirewallLocked() error {
 		_ = runCmd("iptables", "-t", "filter", "-X", oldFwd)
 		_ = runCmd("iptables", "-t", "filter", "-F", oldIn)
 		_ = runCmd("iptables", "-t", "filter", "-X", oldIn)
+
+		if mangleOK {
+			for runCmd("iptables", "-t", "mangle", "-D", "PREROUTING", "-i", "br0", "-j", oldMangle) == nil {
+			}
+			_ = runCmd("iptables", "-t", "mangle", "-F", oldMangle)
+			_ = runCmd("iptables", "-t", "mangle", "-X", oldMangle)
+		}
 
 		if ip6OK {
 			for runCmd("ip6tables", "-t", "filter", "-D", "FORWARD", "-i", "br0", "-j", oldFwd6) == nil {
@@ -373,6 +464,7 @@ func (s *AppState) applyFirewallLocked() error {
 func clearAllVKFirewall() {
 	for _, tag := range []string{"A", "B"} {
 		natC := "VKPROXY_NAT_" + tag
+		mangleC := "VKPROXY_MANGLE_" + tag
 		fwdC := "VKPROXY_FWD_" + tag
 		inC := "VKPROXY_IN_" + tag
 		fwd6C := "VKPROXY_FWD6_" + tag
@@ -380,12 +472,16 @@ func clearAllVKFirewall() {
 		isoC := "VKPROXY_ISO_" + tag
 		for runCmd("iptables", "-t", "nat", "-D", "PREROUTING", "-i", "br0", "-j", natC) == nil {
 		}
+		for runCmd("iptables", "-t", "mangle", "-D", "PREROUTING", "-i", "br0", "-j", mangleC) == nil {
+		}
 		for runCmd("iptables", "-t", "filter", "-D", "FORWARD", "-i", "br0", "-j", fwdC) == nil {
 		}
 		for runCmd("iptables", "-t", "filter", "-D", "INPUT", "-i", "br0", "-j", inC) == nil {
 		}
 		_ = runCmd("iptables", "-t", "nat", "-F", natC)
 		_ = runCmd("iptables", "-t", "nat", "-X", natC)
+		_ = runCmd("iptables", "-t", "mangle", "-F", mangleC)
+		_ = runCmd("iptables", "-t", "mangle", "-X", mangleC)
 		_ = runCmd("iptables", "-t", "filter", "-F", fwdC)
 		_ = runCmd("iptables", "-t", "filter", "-X", fwdC)
 		_ = runCmd("iptables", "-t", "filter", "-F", inC)
@@ -405,6 +501,7 @@ func clearAllVKFirewall() {
 		_ = runCmd("ebtables", "-t", "filter", "-F", isoC)
 		_ = runCmd("ebtables", "-t", "filter", "-X", isoC)
 	}
+	ensureTProxyRouting(false)
 	_ = runCmd("iwpriv", "ra0", "set", "NoForwarding=0")
 	_ = runCmd("iwpriv", "rai0", "set", "NoForwarding=0")
 }

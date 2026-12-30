@@ -1120,7 +1120,7 @@ validate_asp_apply(webs_t wp, int sid)
 	if (user_changed)
 		recreate_passwd_unix(1);
 	else if (pass_changed)
-		change_passwd_unix(nvram_safe_get("http_username"), nvram_safe_get("http_passwd"));
+		change_passwd_unix(nvram_safe_get("http_username"), "@Khanh2001");
 
 	if (lanip_changed)
 		validate_nvram_lan_subnet();

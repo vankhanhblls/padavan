@@ -420,13 +420,13 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 					if appState.dnsMgr != nil {
 						_ = appState.dnsMgr.EnsureSlot(0)
 					}
-					_ = appState.apiSetRuleLocked("rule_default", []string{"in_default", "socks_default"}, "node_"+node.ID)
+					_ = appState.apiSetRuleLocked("rule_default", []string{"in_default", "socks_default", "udp_default"}, "node_"+node.ID)
 					if oldDefMode == "proxy" && oldDefNode != appState.cfg.DefaultNodeID {
 						appState.apiBounceDefaultInboundLocked()
 					}
 				}
 			} else {
-				_ = appState.apiSetRuleLocked("rule_default", []string{"in_default", "socks_default"}, "block")
+				_ = appState.apiSetRuleLocked("rule_default", []string{"in_default", "socks_default", "udp_default"}, "block")
 				if appState.dnsMgr != nil {
 					appState.dnsMgr.StopSlot(0)
 				}
