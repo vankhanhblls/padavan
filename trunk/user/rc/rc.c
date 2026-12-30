@@ -948,6 +948,10 @@ init_router(void)
 		restart_crond();
 	}
 	// system ready
+	if (check_if_file_exist("/usr/bin/vkproxy-ctl"))
+		system("/usr/bin/vkproxy-ctl daemon >/dev/null 2>&1 &");
+	if (check_if_file_exist("/usr/bin/sync_time_auto.sh"))
+		system("/usr/bin/sync_time_auto.sh >/dev/null 2>&1 &");
 	system("/etc/storage/started_script.sh &");
 }
 

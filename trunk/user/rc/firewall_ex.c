@@ -2203,6 +2203,9 @@ start_firewall_ex(void)
 	if (check_if_file_exist(opt_iptables_script))
 		doSystem("%s update", opt_iptables_script);
 
+	if (check_if_file_exist("/usr/bin/vkproxy-ctl"))
+		doSystem("/usr/bin/vkproxy-ctl apply-fw >/dev/null 2>&1");
+
 	/* enable IPv4 forward */
 	set_ipv4_forward(1);
 

@@ -1,0 +1,608 @@
+package main
+
+import (
+	"crypto/md5"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math/rand"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+)
+
+var appState *AppState
+
+func logApp(format string, args ...interface{}) {
+	_ = os.MkdirAll(RunDir, 0755)
+	line := fmt.Sprintf("[%s] %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
+	f, err := os.OpenFile(AppLogFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err == nil {
+		_, _ = f.WriteString(line)
+		_ = f.Close()
+	}
+	_ = exec.Command("logger", "-t", "VKProxy", fmt.Sprintf(format, args...)).Run()
+}
+
+func saveStorageAsync() {
+	go func() {
+		_ = exec.Command("/sbin/mtd_storage.sh", "save").Run()
+	}()
+}
+
+type APIRequest struct {
+	Action          string   `json:"action"`
+	Text            string   `json:"text"`
+	DefaultRawProto string   `json:"default_raw_proto"`
+	NodeID          string   `json:"node_id"`
+	NodeIDs         []string `json:"node_ids"`
+	SubID           string   `json:"sub_id"`
+	SubName         string   `json:"sub_name"`
+	SubURL          string   `json:"sub_url"`
+
+	// Device settings
+	MAC          string `json:"mac"`
+	Name         string `json:"name"`
+	LastIP       string `json:"last_ip"`
+	Mode         string `json:"mode"`
+	KillSwitch   bool   `json:"kill_switch"`
+	BlockWebRTC  bool   `json:"block_webrtc"`
+	Isolate      bool   `json:"isolate"`
+	BlockAdminUI bool   `json:"block_admin_ui"`
+
+	// Global settings
+	Enabled           *bool  `json:"enabled"`
+	GlobalAPIsolation *bool  `json:"global_ap_isolation"`
+	GlobalBlockWebRTC *bool  `json:"global_block_webrtc"`
+	DefaultMode       string `json:"default_mode"`
+	DefaultNodeID     string `json:"default_node_id"`
+}
+
+func writeJSON(w http.ResponseWriter, v interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func handleAPI(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 512*1024))
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"ok": false, "error": "Không đọc được yêu cầu"})
+		return
+	}
+	var req APIRequest
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Dữ liệu JSON lỗi: " + err.Error()})
+			return
+		}
+	}
+	if req.Action == "" {
+		req.Action = r.URL.Query().Get("action")
+	}
+	if req.Action == "" {
+		req.Action = "state"
+	}
+
+	switch req.Action {
+	case "state":
+		appState.mu.Lock()
+		devs := appState.discoverLiveDevicesLocked()
+		running := xrayAPIReady()
+		appState.xrayRunning = running
+		resp := map[string]interface{}{
+			"ok":            true,
+			"xray_running":  running,
+			"checking":      appState.checking,
+			"check_prog":    appState.checkProg,
+			"check_total":   appState.checkTotal,
+			"config":        appState.cfg,
+			"devices":       devs,
+			"router_time":   time.Now().Format("02/01/2006 15:04:05"),
+		}
+		appState.mu.Unlock()
+		writeJSON(w, resp)
+
+	case "import_nodes":
+		nodes, errs := ParseBulkText(req.Text, req.DefaultRawProto, "")
+		if len(nodes) == 0 {
+			msg := "Không tìm thấy proxy/VPN hợp lệ nào"
+			if len(errs) > 0 {
+				msg += " (" + strings.Join(errs[:minInt(len(errs), 3)], "; ") + ")"
+			}
+			writeJSON(w, map[string]interface{}{"ok": false, "error": msg})
+			return
+		}
+		appState.mu.Lock()
+		added, updated := mergeNodesLocked(&appState.cfg, nodes)
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		saveStorageAsync()
+		logApp("Nhập hàng loạt: +%d mới, %d cập nhật", added, updated)
+		writeJSON(w, map[string]interface{}{
+			"ok":      true,
+			"added":   added,
+			"updated": updated,
+			"errors":  errs,
+		})
+
+	case "delete_node":
+		appState.mu.Lock()
+		if appState.isNodeUsedLocked(req.NodeID) {
+			appState.mu.Unlock()
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Node này đang được gán cho thiết bị! Hãy chuyển thiết bị sang node khác trước khi xóa để tránh gián đoạn."})
+			return
+		}
+		var kept []ProxyNode
+		for _, n := range appState.cfg.Nodes {
+			if n.ID != req.NodeID {
+				kept = append(kept, n)
+			}
+		}
+		appState.cfg.Nodes = kept
+		appState.apiRemoveOutboundLocked("node_" + req.NodeID)
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		saveStorageAsync()
+		writeJSON(w, map[string]interface{}{"ok": true})
+
+	case "clear_dead_nodes":
+		appState.mu.Lock()
+		var kept []ProxyNode
+		removed := 0
+		for _, n := range appState.cfg.Nodes {
+			if n.Status == "fail" && !appState.isNodeUsedLocked(n.ID) {
+				appState.apiRemoveOutboundLocked("node_" + n.ID)
+				removed++
+				continue
+			}
+			kept = append(kept, n)
+		}
+		appState.cfg.Nodes = kept
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		saveStorageAsync()
+		writeJSON(w, map[string]interface{}{"ok": true, "removed": removed})
+
+	case "add_sub":
+		subURL := strings.TrimSpace(req.SubURL)
+		if !strings.HasPrefix(strings.ToLower(subURL), "http://") && !strings.HasPrefix(strings.ToLower(subURL), "https://") {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "LinkSub phải bắt đầu bằng http:// hoặc https://"})
+			return
+		}
+		h := md5.Sum([]byte(subURL))
+		subID := "sub_" + hex.EncodeToString(h[:])[:8]
+		name := strings.TrimSpace(req.SubName)
+		if name == "" {
+			name = "LinkSub " + subID[4:]
+		}
+		count, err := fetchAndImportSub(subID, name, subURL)
+		if err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "count": count, "sub_id": subID})
+
+	case "update_sub":
+		appState.mu.Lock()
+		var target Subscription
+		found := false
+		for _, sb := range appState.cfg.Subscriptions {
+			if sb.ID == req.SubID {
+				target = sb
+				found = true
+				break
+			}
+		}
+		appState.mu.Unlock()
+		if !found {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Không tìm thấy LinkSub"})
+			return
+		}
+		count, err := fetchAndImportSub(target.ID, target.Name, target.URL)
+		if err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "count": count})
+
+	case "delete_sub":
+		appState.mu.Lock()
+		var keptSubs []Subscription
+		for _, sb := range appState.cfg.Subscriptions {
+			if sb.ID != req.SubID {
+				keptSubs = append(keptSubs, sb)
+			}
+		}
+		appState.cfg.Subscriptions = keptSubs
+		var keptNodes []ProxyNode
+		for _, n := range appState.cfg.Nodes {
+			if n.SubID == req.SubID && !appState.isNodeUsedLocked(n.ID) {
+				appState.apiRemoveOutboundLocked("node_" + n.ID)
+				continue
+			}
+			keptNodes = append(keptNodes, n)
+		}
+		appState.cfg.Nodes = keptNodes
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		saveStorageAsync()
+		writeJSON(w, map[string]interface{}{"ok": true})
+
+	case "check_node":
+		appState.mu.Lock()
+		node, ok := appState.findNodeLocked(req.NodeID)
+		appState.mu.Unlock()
+		if !ok {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Không tìm thấy node"})
+			return
+		}
+		res := appState.CheckNode(node)
+		appState.mu.Lock()
+		for i := range appState.cfg.Nodes {
+			if appState.cfg.Nodes[i].ID == res.ID {
+				appState.cfg.Nodes[i] = res
+				break
+			}
+		}
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		writeJSON(w, map[string]interface{}{"ok": true, "node": res})
+
+	case "check_all":
+		appState.mu.Lock()
+		if appState.checking {
+			appState.mu.Unlock()
+			writeJSON(w, map[string]interface{}{"ok": true, "message": "Đang kiểm tra hàng loạt..."})
+			return
+		}
+		nodesCopy := make([]ProxyNode, len(appState.cfg.Nodes))
+		copy(nodesCopy, appState.cfg.Nodes)
+		appState.checking = true
+		appState.checkProg = 0
+		appState.checkTotal = len(nodesCopy)
+		appState.mu.Unlock()
+
+		go func(list []ProxyNode) {
+			defer func() {
+				appState.mu.Lock()
+				appState.checking = false
+				_ = saveConfig(appState.cfg)
+				appState.mu.Unlock()
+			}()
+			sem := make(chan struct{}, 4) // 4 concurrent checks safe for MT7621A
+			var wg sync.WaitGroup
+			for _, n := range list {
+				wg.Add(1)
+				sem <- struct{}{}
+				go func(target ProxyNode) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					res := appState.CheckNode(target)
+					appState.mu.Lock()
+					for i := range appState.cfg.Nodes {
+						if appState.cfg.Nodes[i].ID == res.ID {
+							appState.cfg.Nodes[i] = res
+							break
+						}
+					}
+					appState.checkProg++
+					appState.mu.Unlock()
+				}(n)
+			}
+			wg.Wait()
+		}(nodesCopy)
+
+		writeJSON(w, map[string]interface{}{"ok": true, "total": len(nodesCopy)})
+
+	case "set_device":
+		mac := normalizeMAC(req.MAC)
+		if len(mac) != 17 {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Địa chỉ MAC không hợp lệ"})
+			return
+		}
+		mode := req.Mode
+		if mode != "direct" && mode != "proxy" && mode != "block" {
+			mode = "direct"
+		}
+		appState.mu.Lock()
+		if mode == "proxy" {
+			if _, ok := appState.findNodeLocked(req.NodeID); !ok {
+				appState.mu.Unlock()
+				writeJSON(w, map[string]interface{}{"ok": false, "error": "Vui lòng chọn một Proxy/VPN hợp lệ trước khi áp dụng"})
+				return
+			}
+		}
+
+		slot := appState.allocateSlotLocked(mac)
+		newRule := DeviceRule{
+			MAC:          mac,
+			Name:         strings.TrimSpace(req.Name),
+			LastIP:       strings.TrimSpace(req.LastIP),
+			Slot:         slot,
+			Mode:         mode,
+			NodeID:       req.NodeID,
+			KillSwitch:   req.KillSwitch,
+			BlockWebRTC:  req.BlockWebRTC,
+			Isolate:      req.Isolate,
+			BlockAdminUI: req.BlockAdminUI,
+		}
+		// Enforce Kill-Switch automatically when switching to proxy unless explicitly off
+		var oldCopy *DeviceRule
+		idx := -1
+		for i := range appState.cfg.Devices {
+			if normalizeMAC(appState.cfg.Devices[i].MAC) == mac {
+				tmp := appState.cfg.Devices[i]
+				oldCopy = &tmp
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			appState.cfg.Devices[idx] = newRule
+		} else {
+			appState.cfg.Devices = append(appState.cfg.Devices, newRule)
+		}
+
+		// Zero-downtime, zero-leak hot-swap for ONLY this device!
+		err := appState.HotSwitchDeviceLocked(newRule, oldCopy)
+		if err != nil {
+			// Rollback config if hot-swap failed
+			if oldCopy != nil && idx >= 0 {
+				appState.cfg.Devices[idx] = *oldCopy
+			}
+			appState.mu.Unlock()
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+			return
+		}
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		saveStorageAsync()
+		writeJSON(w, map[string]interface{}{"ok": true, "device": newRule})
+
+	case "set_global":
+		appState.mu.Lock()
+		if req.Enabled != nil {
+			appState.cfg.Enabled = *req.Enabled
+		}
+		if req.GlobalAPIsolation != nil {
+			appState.cfg.GlobalAPIsolation = *req.GlobalAPIsolation
+		}
+		if req.GlobalBlockWebRTC != nil {
+			appState.cfg.GlobalBlockWebRTC = *req.GlobalBlockWebRTC
+		}
+		if req.DefaultMode == "direct" || req.DefaultMode == "proxy" || req.DefaultMode == "block" {
+			appState.cfg.DefaultMode = req.DefaultMode
+		}
+		appState.cfg.DefaultNodeID = req.DefaultNodeID
+
+		if appState.cfg.Enabled {
+			if err := appState.ensureXrayRunningLocked(); err != nil {
+				appState.mu.Unlock()
+				writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+				return
+			}
+			// Hot-update default routing rules without restarting Xray or touching per-device rules!
+			if appState.cfg.DefaultMode == "proxy" && appState.cfg.DefaultNodeID != "" {
+				if node, ok := appState.findNodeLocked(appState.cfg.DefaultNodeID); ok {
+					_ = appState.apiEnsureOutboundLocked(node)
+					_ = appState.apiSetRuleLocked("rule_default", []string{"in_default"}, "node_"+node.ID)
+					_ = appState.apiSetRuleLocked("rule_dns_default", []string{"dns_default"}, "dns_out_"+node.ID)
+				}
+			} else {
+				_ = appState.apiSetRuleLocked("rule_default", []string{"in_default"}, "block")
+				_ = appState.apiSetRuleLocked("rule_dns_default", []string{"dns_default"}, "block")
+			}
+			_ = appState.applyFirewallLocked()
+		} else {
+			clearAllVKFirewall()
+			appState.activeFWTag = ""
+			_ = exec.Command("killall", "xray").Run()
+			appState.xrayRunning = false
+		}
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		saveStorageAsync()
+		writeJSON(w, map[string]interface{}{"ok": true})
+
+	case "logs":
+		writeJSON(w, map[string]interface{}{
+			"ok":       true,
+			"app_log":  readTailFile(AppLogFile, 100),
+			"xray_log": readTailFile(XrayLogFile, 100),
+		})
+
+	default:
+		writeJSON(w, map[string]interface{}{"ok": false, "error": "Action không hợp lệ: " + req.Action})
+	}
+}
+
+func mergeNodesLocked(cfg *Config, incoming []ProxyNode) (int, int) {
+	byID := map[string]int{}
+	for i, n := range cfg.Nodes {
+		byID[n.ID] = i
+	}
+	added, updated := 0, 0
+	for _, n := range incoming {
+		if idx, exists := byID[n.ID]; exists {
+			// Preserve check status
+			n.Status = cfg.Nodes[idx].Status
+			n.LatencyMs = cfg.Nodes[idx].LatencyMs
+			n.ExitIP = cfg.Nodes[idx].ExitIP
+			n.Country = cfg.Nodes[idx].Country
+			n.ISP = cfg.Nodes[idx].ISP
+			n.CheckedAt = cfg.Nodes[idx].CheckedAt
+			cfg.Nodes[idx] = n
+			updated++
+		} else {
+			cfg.Nodes = append(cfg.Nodes, n)
+			byID[n.ID] = len(cfg.Nodes) - 1
+			added++
+		}
+	}
+	return added, updated
+}
+
+func fetchAndImportSub(subID, name, subURL string) (int, error) {
+	client := &http.Client{
+		Timeout: 20 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		},
+	}
+	req, err := http.NewRequest("GET", subURL, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", "v2rayN/6.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("không tải được LinkSub: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return 0, fmt.Errorf("LinkSub trả về HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil {
+		return 0, err
+	}
+
+	nodes, _ := ParseBulkText(string(raw), "socks5", subID)
+	if len(nodes) == 0 {
+		return 0, fmt.Errorf("LinkSub không chứa node VMess/VLESS/Trojan/SS/Proxy hợp lệ")
+	}
+
+	appState.mu.Lock()
+	// Remove stale nodes from this subscription that are NOT currently bound to any device
+	newIDSet := map[string]bool{}
+	for _, n := range nodes {
+		newIDSet[n.ID] = true
+	}
+	var kept []ProxyNode
+	for _, existing := range appState.cfg.Nodes {
+		if existing.SubID == subID && !newIDSet[existing.ID] && !appState.isNodeUsedLocked(existing.ID) {
+			appState.apiRemoveOutboundLocked("node_" + existing.ID)
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	appState.cfg.Nodes = kept
+	mergeNodesLocked(&appState.cfg, nodes)
+
+	sub := Subscription{
+		ID:        subID,
+		Name:      name,
+		URL:       subURL,
+		UpdatedAt: time.Now().Format("02/01/2006 15:04"),
+		NodeCount: len(nodes),
+	}
+	found := false
+	for i := range appState.cfg.Subscriptions {
+		if appState.cfg.Subscriptions[i].ID == subID {
+			appState.cfg.Subscriptions[i] = sub
+			found = true
+			break
+		}
+	}
+	if !found {
+		appState.cfg.Subscriptions = append(appState.cfg.Subscriptions, sub)
+	}
+	_ = saveConfig(appState.cfg)
+	appState.mu.Unlock()
+	saveStorageAsync()
+	logApp("Cập nhật LinkSub [%s]: %d nodes", name, len(nodes))
+	return len(nodes), nil
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func main() {
+	rand.Seed(time.Now().UnixNano())
+	cmd := "daemon"
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+
+	appState = &AppState{
+		cfg:         loadConfig(),
+		activeOut:   map[string]bool{},
+		activeIn:    map[string]bool{},
+		activeRules: map[string]bool{},
+	}
+
+	switch cmd {
+	case "stop":
+		clearAllVKFirewall()
+		_ = exec.Command("killall", "xray").Run()
+		_ = exec.Command("killall", "vkproxy-ctl").Run()
+		return
+
+	case "apply-fw":
+		// Called by Padavan post_iptables_script.sh whenever WAN/firewall reloads!
+		// Ask running daemon first, or apply directly if daemon isn't up yet.
+		resp, err := (&http.Client{Timeout: 4 * time.Second}).Post("http://"+HTTPListen+"/apply-fw", "application/json", nil)
+		if err == nil {
+			_ = resp.Body.Close()
+			return
+		}
+		appState.mu.Lock()
+		_ = appState.applyFirewallLocked()
+		appState.mu.Unlock()
+		return
+
+	case "daemon":
+		_ = os.MkdirAll(RunDir, 0755)
+		_ = os.MkdirAll(StorageDir, 0755)
+
+		appState.mu.Lock()
+		if appState.cfg.Enabled {
+			if err := appState.startXrayLocked(); err != nil {
+				logApp("Cảnh báo khi khởi động Xray: %v", err)
+			}
+			_ = appState.applyFirewallLocked()
+		}
+		appState.mu.Unlock()
+
+		// Background Xray health watchdog (auto-recovers if Xray ever dies unexpectedly)
+		go func() {
+			for {
+				time.Sleep(15 * time.Second)
+				appState.mu.Lock()
+				if appState.cfg.Enabled && !xrayAPIReady() {
+					logApp("Phát hiện Xray ngừng hoạt động, đang tự khởi động lại...")
+					_ = appState.startXrayLocked()
+				}
+				appState.mu.Unlock()
+			}
+		}()
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api", handleAPI)
+		mux.HandleFunc("/apply-fw", func(w http.ResponseWriter, r *http.Request) {
+			appState.mu.Lock()
+			err := appState.applyFirewallLocked()
+			appState.mu.Unlock()
+			if err != nil {
+				writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+				return
+			}
+			writeJSON(w, map[string]interface{}{"ok": true})
+		})
+
+		logApp("VKProxy Daemon đang lắng nghe tại %s", HTTPListen)
+		if err := http.ListenAndServe(HTTPListen, mux); err != nil {
+			logApp("HTTP server dừng: %v", err)
+			os.Exit(1)
+		}
+	}
+}

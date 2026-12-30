@@ -3792,6 +3792,130 @@ static char mentohust_log_txt[] =
 
 #endif
 
+#define VKPROXY_MAX_POST (512 * 1024)
+static char *vk_post_data = NULL;
+static int   vk_post_len  = 0;
+
+static void
+do_vkproxy_post(const char *url, FILE *stream, int clen, char *boundary)
+{
+	int to_read, n, remain;
+
+	if (vk_post_data) {
+		free(vk_post_data);
+		vk_post_data = NULL;
+	}
+	vk_post_len = 0;
+
+	if (clen <= 0)
+		return;
+
+	to_read = (clen > VKPROXY_MAX_POST) ? VKPROXY_MAX_POST : clen;
+	vk_post_data = (char *)malloc(to_read + 1);
+	if (!vk_post_data) {
+		while (clen-- > 0)
+			if (fgetc(stream) == EOF) break;
+		return;
+	}
+
+	while (vk_post_len < to_read) {
+		n = fread(vk_post_data + vk_post_len, 1, to_read - vk_post_len, stream);
+		if (n <= 0)
+			break;
+		vk_post_len += n;
+	}
+	vk_post_data[vk_post_len] = '\0';
+
+	remain = clen - vk_post_len;
+	while (remain-- > 0) {
+		if (fgetc(stream) == EOF)
+			break;
+	}
+}
+
+static void
+do_vkproxy_cgi(const char *url, FILE *stream)
+{
+	int fd, n, hdr_done = 0, hdr_len = 0, sent, total;
+	struct sockaddr_in addr;
+	struct timeval tv;
+	char req_hdr[512];
+	char buf[4096];
+	char hdr_buf[2048];
+	const char *body = (vk_post_data && vk_post_len > 0) ? vk_post_data : "{}";
+	int body_len = (vk_post_data && vk_post_len > 0) ? vk_post_len : 2;
+
+	fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) {
+		fputs("{\"ok\":false,\"error\":\"Khong tao duoc socket noi bo\"}", stream);
+		goto cleanup;
+	}
+
+	tv.tv_sec = 35;
+	tv.tv_usec = 0;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	tv.tv_sec = 10;
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(18080);
+	addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+
+	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+		close(fd);
+		fputs("{\"ok\":false,\"error\":\"Dich vu VKProxy dang khoi dong, vui long thu lai sau vai giay...\"}", stream);
+		goto cleanup;
+	}
+
+	n = snprintf(req_hdr, sizeof(req_hdr),
+		"POST /api HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+		body_len);
+	send(fd, req_hdr, n, 0);
+
+	total = 0;
+	while (total < body_len) {
+		sent = send(fd, body + total, body_len - total, 0);
+		if (sent <= 0)
+			break;
+		total += sent;
+	}
+
+	while ((n = recv(fd, buf, sizeof(buf), 0)) > 0) {
+		if (!hdr_done) {
+			int copy = n;
+			if (hdr_len + copy >= (int)sizeof(hdr_buf))
+				copy = (int)sizeof(hdr_buf) - 1 - hdr_len;
+			if (copy > 0) {
+				memcpy(hdr_buf + hdr_len, buf, copy);
+				hdr_len += copy;
+				hdr_buf[hdr_len] = '\0';
+			}
+			char *sep = strstr(hdr_buf, "\r\n\r\n");
+			if (sep) {
+				int body_off = (int)((sep + 4) - hdr_buf);
+				int rem = hdr_len - body_off;
+				if (rem > 0)
+					fwrite(hdr_buf + body_off, 1, rem, stream);
+				if (n > copy)
+					fwrite(buf + copy, 1, n - copy, stream);
+				hdr_done = 1;
+			}
+		} else {
+			fwrite(buf, 1, n, stream);
+		}
+	}
+	close(fd);
+
+cleanup:
+	fflush(stream);
+	if (vk_post_data) {
+		free(vk_post_data);
+		vk_post_data = NULL;
+	}
+	vk_post_len = 0;
+}
+
 struct mime_handler mime_handlers[] = {
 	/* cached javascript files w/o translations */
 	{ "jquery.js", "text/javascript", NULL, NULL, do_file, 0 }, // 2012.06 Eagle23
@@ -3846,6 +3970,7 @@ struct mime_handler mime_handlers[] = {
 	/* no-cached POST objects */
 	{ "update.cgi*", "text/javascript", no_cache_IE, do_html_apply_post, do_update_cgi, 1 },
 	{ "apply.cgi*", "text/html", no_cache_IE, do_html_apply_post, do_apply_cgi, 1 },
+	{ "vkproxy.cgi*", "application/json; charset=utf-8", no_cache_IE, do_vkproxy_post, do_vkproxy_cgi, 1 },
 
 	{ "upgrade.cgi*",    "text/html", no_cache_IE, do_upgrade_fw_post, do_upgrade_fw_cgi, 1 },
 	{ "restore_nv.cgi*", "text/html", no_cache_IE, do_restore_nv_post, do_restore_nv_cgi, 1 },
