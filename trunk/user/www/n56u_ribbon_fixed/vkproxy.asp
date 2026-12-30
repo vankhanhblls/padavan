@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-<title><#Web_Title#> - VPN / Proxy Pro &amp; 4G/5G</title>
+<title><#Web_Title#> - VPN / Proxy Pro</title>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="-1">
@@ -121,10 +121,6 @@ function switchTab(id, btn) {
 
 	if (id === 'logs') {
 		loadLogs();
-	} else if (id === 'modem') {
-		loadModemStatus();
-		loadTrafficOnce();
-		trafficTimer = setInterval(loadTrafficOnce, 2000);
 	}
 }
 
@@ -700,12 +696,12 @@ function vkBoot() {
 
 	var initTab = 'devices';
 	var hash = (location.hash || '').replace('#', '');
-	if (hash === 'devices' || hash === 'nodes' || hash === 'subs' || hash === 'modem' || hash === 'logs') {
+	if (hash === 'devices' || hash === 'nodes' || hash === 'subs' || hash === 'logs') {
 		initTab = hash;
 	} else {
 		try {
 			var saved = sessionStorage.getItem('vk_tab');
-			if (saved === 'devices' || saved === 'nodes' || saved === 'subs' || saved === 'modem' || saved === 'logs') initTab = saved;
+			if (saved === 'devices' || saved === 'nodes' || saved === 'subs' || saved === 'logs') initTab = saved;
 		} catch(e) {}
 	}
 	switchTab(initTab);
@@ -740,7 +736,7 @@ function vkBoot() {
 			<div id="vk_main_col" class="span9">
 				<div class="box well grad_colour_dark_blue" style="margin-bottom:0;">
 					<h2 class="box_head round_top" style="display:flex;justify-content:space-between;align-items:center;">
-						<span>VPN / Proxy Pro &amp; Modem 4G/5G</span>
+						<span>VPN / Proxy Pro — Quản lý từng thiết bị &amp; Chống rò rỉ IP/DNS</span>
 						<a id="vk_expand_btn" href="/vkproxy.asp" target="_top" class="btn btn-mini btn-info" style="display:none;margin-right:8px;">Mở toàn màn hình</a>
 					</h2>
 					<div class="round_bottom" style="padding: 10px;">
@@ -766,8 +762,7 @@ function vkBoot() {
 							<li id="tab_li_devices" class="active"><a href="javascript:void(0)" onclick="switchTab('devices', this)">1. Thiết bị LAN</a></li>
 							<li id="tab_li_nodes"><a href="javascript:void(0)" onclick="switchTab('nodes', this)">2. Kho VPN/Proxy &amp; Check</a></li>
 							<li id="tab_li_subs"><a href="javascript:void(0)" onclick="switchTab('subs', this)">3. LinkSub</a></li>
-							<li id="tab_li_modem"><a href="javascript:void(0)" onclick="switchTab('modem', this)">4. 4G/5G — Sóng, SMS &amp; Biểu đồ</a></li>
-							<li id="tab_li_logs"><a href="javascript:void(0)" onclick="switchTab('logs', this)">5. Nhật ký</a></li>
+							<li id="tab_li_logs"><a href="javascript:void(0)" onclick="switchTab('logs', this)">4. Nhật ký</a></li>
 						</ul>
 
 						<!-- TAB 1: DEVICES -->
@@ -789,7 +784,7 @@ function vkBoot() {
 									<button type="button" class="btn btn-small btn-success" onclick="saveGlobal()" style="margin-left:8px;">Lưu cấu hình chung</button>
 								</div>
 								<div class="vk-small" style="margin-top:6px;">
-									* <b>Chuyển nóng độc lập (Hot-Swap) + Kill-Switch cứng</b>: đổi Proxy 1 máy không ảnh hưởng các máy khác và tuyệt đối không lộ IP gốc.
+									* <b>Chuyển nóng độc lập (Hot-Swap) + Kill-Switch cứng IPv4/IPv6 + Chống rò rỉ DNS 100%</b>: đổi Proxy 1 máy không ảnh hưởng máy khác, mọi truy vấn DNS (kể cả qua <code>192.168.2.1:53</code>) đều đi xuyên qua Proxy của máy đó.
 								</div>
 							</div>
 
@@ -872,68 +867,7 @@ function vkBoot() {
 							</table>
 						</div>
 
-						<!-- TAB 4: 4G/5G MODEM SIGNAL, SMS & REALTIME TRAFFIC CHART -->
-						<div id="pane_modem" class="vk-pane" style="display:none;">
-							<div class="vk-card">
-								<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-									<div id="modem_sig_box"><span class="vk-small">Đang quét card 4G/5G USB...</span></div>
-									<div>
-										Cổng AT:
-										<select id="modem_port_sel" style="width:130px;height:26px;margin:0 4px;" onchange="loadModemStatus()"></select>
-										<button type="button" class="btn btn-mini btn-info" onclick="loadModemStatus()">Quét sóng</button>
-									</div>
-								</div>
-								<div id="modem_metrics" class="vk-metric-grid"></div>
-							</div>
-
-							<!-- Live Bandwidth Chart -->
-							<div class="vk-card">
-								<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:6px;">
-									<b>Biểu đồ lưu lượng mạng thời gian thực</b>
-									<div>
-										Giao diện:
-										<select id="traf_iface" style="width:180px;height:26px;margin:0;" onchange="trafficHistory=[];loadTrafficOnce()"></select>
-									</div>
-								</div>
-								<div style="margin-bottom:6px;font-size:12px;">
-									<span style="color:#27ae60;font-weight:bold;">▼ Tải xuống: <span id="traf_rx_now">0 KB/s</span></span>
-									(Tổng: <span id="traf_rx_tot">0 KB</span>)
-									&nbsp;&nbsp;|&nbsp;&nbsp;
-									<span style="color:#2980b9;font-weight:bold;">▲ Tải lên: <span id="traf_tx_now">0 KB/s</span></span>
-									(Tổng: <span id="traf_tx_tot">0 KB</span>)
-								</div>
-								<canvas id="traf_canvas" width="700" height="150" style="width:100%;height:150px;border:1px solid #ddd;border-radius:4px;"></canvas>
-							</div>
-
-							<!-- SMS Manager -->
-							<div class="vk-card">
-								<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-									<b>Quản lý tin nhắn SMS (Hỗ trợ Tiếng Việt có dấu)</b>
-									<div>
-										<button type="button" class="btn btn-mini btn-info" onclick="loadSMS()">Đọc hộp thư SMS</button>
-										<button type="button" class="btn btn-mini btn-danger" onclick="deleteSMS([], true)">Xóa hết SMS</button>
-									</div>
-								</div>
-								<div style="margin-bottom:8px;">
-									<input type="text" id="sms_to" placeholder="Số nhận (VD: 191, 888, 999)" style="width:155px;margin-right:5px;">
-									<input type="text" id="sms_body" placeholder="Nội dung SMS (VD: KTTK)" style="width:270px;margin-right:5px;">
-									<button type="button" class="btn btn-small btn-success" onclick="sendSMSNow()">Gửi SMS</button>
-								</div>
-								<div id="sms_list_box"><span class="vk-small">Bấm "Đọc hộp thư SMS" để tải tin nhắn từ SIM 4G/5G.</span></div>
-							</div>
-
-							<!-- AT Console -->
-							<div class="vk-card">
-								<b>Gửi lệnh AT trực tiếp (Khóa Band 4G/5G / Kiểm tra modem):</b>
-								<div style="margin-top:6px;">
-									<input type="text" id="at_input" placeholder="VD: ATI hoặc AT+QENG=&quot;servingcell&quot; hoặc AT+CFUN=1,1" style="width:360px;margin-right:6px;">
-									<button type="button" class="btn btn-small btn-primary" onclick="sendCustomAT()">Gửi lệnh AT</button>
-								</div>
-								<textarea id="at_output" rows="3" style="width:98%;margin-top:6px;font-family:monospace;font-size:11px;" readonly></textarea>
-							</div>
-						</div>
-
-						<!-- TAB 5: LOGS -->
+						<!-- TAB 4: LOGS -->
 						<div id="pane_logs" class="vk-pane" style="display:none;">
 							<div style="margin-bottom:8px;">
 								<button type="button" class="btn btn-small btn-info" onclick="loadLogs()">Tải lại Nhật ký</button>

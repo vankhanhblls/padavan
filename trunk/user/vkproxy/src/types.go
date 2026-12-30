@@ -21,10 +21,13 @@ const (
 	AppLogFile    = "/tmp/vkproxy/vkproxy.log"
 	XrayAPIServer = "127.0.0.1:10085"
 	HTTPListen    = "127.0.0.1:18080"
-	BaseRedirPort = 13000
-	BaseDNSPort   = 14000
-	DefaultRedir  = 12345
-	DefaultDNS    = 12353
+	BaseRedirPort   = 13000
+	BaseDNSPort     = 14000
+	DefaultRedir    = 12345
+	DefaultDNS      = 12353
+	MeshROMMagic    = "VANKHANH_PADAVAN_MIR3P_MESH"
+	MeshROMVersion  = "VK-R3P-2026.1"
+	MeshControlPort = 18443
 )
 
 type ProxyNode struct {
@@ -100,6 +103,27 @@ type LiveDevice struct {
 	BlockAdminUI bool   `json:"block_admin_ui"`
 }
 
+type MeshConfig struct {
+	Role        string `json:"role"`         // off, master, node
+	MeshKey     string `json:"mesh_key"`     // pairing key (combined with ROM signature)
+	NodeName    string `json:"node_name"`    // friendly node name
+	Backhaul    string `json:"backhaul"`     // wired, wireless
+	MasterIP    string `json:"master_ip"`    // e.g. 192.168.2.1
+	RoamingRSSI int    `json:"roaming_rssi"` // e.g. -78
+	SyncWiFi    bool   `json:"sync_wifi"`
+}
+
+type MeshPeer struct {
+	MAC        string `json:"mac"`
+	Name       string `json:"name"`
+	IP         string `json:"ip"`
+	ROMVersion string `json:"rom_version"`
+	Backhaul   string `json:"backhaul"`
+	LastSeen   string `json:"last_seen"`
+	LastUnix   int64  `json:"last_unix"`
+	Online     bool   `json:"online"`
+}
+
 type Config struct {
 	Enabled           bool           `json:"enabled"`
 	GlobalAPIsolation bool           `json:"global_ap_isolation"`
@@ -109,6 +133,7 @@ type Config struct {
 	Nodes             []ProxyNode    `json:"nodes"`
 	Subscriptions     []Subscription `json:"subscriptions"`
 	Devices           []DeviceRule   `json:"devices"`
+	Mesh              MeshConfig     `json:"mesh"`
 }
 
 type AppState struct {
@@ -122,6 +147,9 @@ type AppState struct {
 	checkProg    int
 	checkTotal   int
 	activeFWTag  string // "A" or "B" for atomic iptables chain swap
+	meshPeers    map[string]*MeshPeer
+	meshLastErr  string
+	meshLinked   bool
 }
 
 func defaultConfig() Config {
@@ -131,6 +159,15 @@ func defaultConfig() Config {
 		Nodes:         []ProxyNode{},
 		Subscriptions: []Subscription{},
 		Devices:       []DeviceRule{},
+		Mesh: MeshConfig{
+			Role:        "off",
+			MeshKey:     "VanKhanh2026",
+			NodeName:    "MI-R3P-Mesh",
+			Backhaul:    "wired",
+			MasterIP:    "192.168.2.1",
+			RoamingRSSI: -78,
+			SyncWiFi:    true,
+		},
 	}
 }
 
@@ -154,6 +191,21 @@ func loadConfig() Config {
 	}
 	if cfg.DefaultMode == "" {
 		cfg.DefaultMode = "direct"
+	}
+	if cfg.Mesh.Role == "" {
+		cfg.Mesh.Role = "off"
+	}
+	if cfg.Mesh.MeshKey == "" {
+		cfg.Mesh.MeshKey = "VanKhanh2026"
+	}
+	if cfg.Mesh.Backhaul == "" {
+		cfg.Mesh.Backhaul = "wired"
+	}
+	if cfg.Mesh.MasterIP == "" {
+		cfg.Mesh.MasterIP = "192.168.2.1"
+	}
+	if cfg.Mesh.RoamingRSSI == 0 {
+		cfg.Mesh.RoamingRSSI = -78
 	}
 	return cfg
 }

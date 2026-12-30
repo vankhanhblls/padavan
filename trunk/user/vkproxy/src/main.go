@@ -69,6 +69,17 @@ type APIRequest struct {
 	SMSIndex  []int  `json:"sms_indices"`
 	DeleteAll bool   `json:"delete_all"`
 	ATCmd     string `json:"at_cmd"`
+
+	// VK-Mesh
+	MeshRole        string `json:"mesh_role"`
+	MeshKey         string `json:"mesh_key"`
+	MeshNodeName    string `json:"mesh_node_name"`
+	MeshBackhaul    string `json:"mesh_backhaul"`
+	MeshMasterIP    string `json:"mesh_master_ip"`
+	MeshRoamingRSSI int    `json:"mesh_roaming_rssi"`
+	MeshSyncWiFi    *bool  `json:"mesh_sync_wifi"`
+	PeerIP          string `json:"peer_ip"`
+	PeerMAC         string `json:"peer_mac"`
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
@@ -486,6 +497,114 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			"interfaces":   ifaces,
 		})
 
+	case "mesh_state":
+		appState.mu.Lock()
+		mc := appState.cfg.Mesh
+		peers := getSortedMeshPeersLocked()
+		linked := appState.meshLinked
+		lastErr := appState.meshLastErr
+		appState.mu.Unlock()
+		bhSSID, _ := deriveBackhaulCreds(mc.MeshKey)
+		writeJSON(w, map[string]interface{}{
+			"ok":            true,
+			"rom_version":   MeshROMVersion,
+			"local_mac":     getLocalRouterMAC(),
+			"backhaul_ssid": bhSSID,
+			"mesh":          mc,
+			"peers":         peers,
+			"linked":        linked,
+			"last_error":    lastErr,
+			"router_time":   time.Now().Format("02/01/2006 15:04:05"),
+		})
+
+	case "mesh_save":
+		role := req.MeshRole
+		if role != "off" && role != "master" && role != "node" {
+			role = "off"
+		}
+		key := strings.TrimSpace(req.MeshKey)
+		if len(key) < 4 {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Mã ghép nối Mesh Key tối thiểu 4 ký tự"})
+			return
+		}
+		bh := req.MeshBackhaul
+		if bh != "wireless" {
+			bh = "wired"
+		}
+		rssi := req.MeshRoamingRSSI
+		if rssi >= -40 || rssi < -95 {
+			rssi = -78
+		}
+		appState.mu.Lock()
+		appState.cfg.Mesh.Role = role
+		appState.cfg.Mesh.MeshKey = key
+		if strings.TrimSpace(req.MeshNodeName) != "" {
+			appState.cfg.Mesh.NodeName = strings.TrimSpace(req.MeshNodeName)
+		}
+		appState.cfg.Mesh.Backhaul = bh
+		if strings.TrimSpace(req.MeshMasterIP) != "" {
+			appState.cfg.Mesh.MasterIP = strings.TrimSpace(req.MeshMasterIP)
+		}
+		appState.cfg.Mesh.RoamingRSSI = rssi
+		if req.MeshSyncWiFi != nil {
+			appState.cfg.Mesh.SyncWiFi = *req.MeshSyncWiFi
+		}
+		mc := appState.cfg.Mesh
+		_ = saveConfig(appState.cfg)
+		_ = appState.applyFirewallLocked()
+		appState.mu.Unlock()
+		applyMeshRoleToRouter(mc)
+		saveStorageAsync()
+		writeJSON(w, map[string]interface{}{"ok": true, "mesh": mc})
+
+	case "mesh_sync_all":
+		appState.mu.Lock()
+		mc := appState.cfg.Mesh
+		var peers []*MeshPeer
+		for _, p := range appState.meshPeers {
+			cp := *p
+			peers = append(peers, &cp)
+		}
+		appState.mu.Unlock()
+		if mc.Role != "master" {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Chỉ Máy chủ Mesh mới đồng bộ được xuống các cục Mesh"})
+			return
+		}
+		cnt := pushWiFiToMeshPeers(mc, peers)
+		writeJSON(w, map[string]interface{}{"ok": true, "synced": cnt})
+
+	case "mesh_remove_node":
+		mac := normalizeMAC(req.PeerMAC)
+		appState.mu.Lock()
+		delete(appState.meshPeers, mac)
+		appState.mu.Unlock()
+		writeJSON(w, map[string]interface{}{"ok": true})
+
+	case "mesh_reboot_node":
+		appState.mu.Lock()
+		mc := appState.cfg.Mesh
+		appState.mu.Unlock()
+		if req.PeerIP == "" {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Thiếu IP cục Mesh"})
+			return
+		}
+		ts := time.Now().Unix()
+		payload := fmt.Sprintf("REBOOT|%s|%s|%d", MeshROMMagic, MeshROMVersion, ts)
+		pkt := MeshPacket{
+			ROMMagic:   MeshROMMagic,
+			ROMVersion: MeshROMVersion,
+			Timestamp:  ts,
+			Sig:        signMeshMsg(mc.MeshKey, payload),
+		}
+		b, _ := json.Marshal(pkt)
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Post(fmt.Sprintf("http://%s:%d/mesh/reboot", req.PeerIP, MeshControlPort), "application/json", strings.NewReader(string(b)))
+		if err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Không gửi được lệnh khởi động lại tới " + req.PeerIP})
+			return
+		}
+		_ = resp.Body.Close()
+		writeJSON(w, map[string]interface{}{"ok": true})
+
 	default:
 		writeJSON(w, map[string]interface{}{"ok": false, "error": "Action không hợp lệ: " + req.Action})
 	}
@@ -609,6 +728,7 @@ func main() {
 		activeOut:   map[string]bool{},
 		activeIn:    map[string]bool{},
 		activeRules: map[string]bool{},
+		meshPeers:   map[string]*MeshPeer{},
 	}
 
 	switch cmd {
@@ -634,22 +754,27 @@ func main() {
 	case "daemon":
 		_ = os.MkdirAll(RunDir, 0755)
 		_ = os.MkdirAll(StorageDir, 0755)
+		tuneSystemForProxy()
 
 		appState.mu.Lock()
-		if appState.cfg.Enabled {
+		if appState.cfg.Enabled && appState.cfg.Mesh.Role != "node" {
 			if err := appState.startXrayLocked(); err != nil {
 				logApp("Cảnh báo khi khởi động Xray: %v", err)
 			}
-			_ = appState.applyFirewallLocked()
+		}
+		_ = appState.applyFirewallLocked()
+		if appState.cfg.Mesh.Role == "master" || appState.cfg.Mesh.Role == "node" {
+			applyRoamingAssistant(appState.cfg.Mesh.RoamingRSSI)
 		}
 		appState.mu.Unlock()
+		startMeshServerAndLoops()
 
 		// Background Xray health watchdog (auto-recovers if Xray ever dies unexpectedly)
 		go func() {
 			for {
 				time.Sleep(15 * time.Second)
 				appState.mu.Lock()
-				if appState.cfg.Enabled && !xrayAPIReady() {
+				if appState.cfg.Enabled && appState.cfg.Mesh.Role != "node" && !xrayAPIReady() {
 					logApp("Phát hiện Xray ngừng hoạt động, đang tự khởi động lại...")
 					_ = appState.startXrayLocked()
 				}

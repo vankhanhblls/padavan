@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -484,6 +485,21 @@ func (s *AppState) buildFullXrayConfigLocked() map[string]interface{} {
 			"loglevel": "warning",
 			"error":    XrayLogFile,
 		},
+		"policy": map[string]interface{}{
+			"levels": map[string]interface{}{
+				"0": map[string]interface{}{
+					"handshake":    4,
+					"connIdle":     180,
+					"uplinkOnly":   2,
+					"downlinkOnly": 5,
+					"bufferSize":   4,
+				},
+			},
+			"system": map[string]interface{}{
+				"statsInboundUplink":   false,
+				"statsInboundDownlink": false,
+			},
+		},
 		"api": map[string]interface{}{
 			"tag":      "api",
 			"services": []string{"HandlerService", "RoutingService", "StatsService"},
@@ -517,11 +533,15 @@ func (s *AppState) startXrayLocked() error {
 		return err
 	}
 
+	// Raise FD limit for high-concurrency multi-device proxying (default on Padavan is only 1024!)
+	_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 16384, Max: 16384})
+
 	// Kill any old Xray instance
 	_ = exec.Command("killall", "xray").Run()
 	time.Sleep(200 * time.Millisecond)
 
 	cmd := exec.Command(XrayBin, "run", "-c", XrayConfig)
+	cmd.Env = append(os.Environ(), "GOGC=50", "GOMEMLIMIT=180MiB", "GOMAXPROCS=4")
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {

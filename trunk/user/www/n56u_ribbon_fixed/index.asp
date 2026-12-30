@@ -548,8 +548,15 @@ function clickEvent(obj){
 		icon = "big-icons-modem-active";
 		ContainerWidth = "892px";
 		Containerpadding = "0px";
-		stitle = "Modem 4G/5G — Cột sóng, SMS &amp; Biểu đồ mạng";
-		$("statusframe").src = "/vkproxy.asp?embed=1#modem";
+		stitle = "Modem 4G/5G — Cột sóng, SMS Tiếng Việt &amp; Biểu đồ mạng";
+		$("statusframe").src = "/vkmodem.asp?embed=1";
+	}
+	else if(obj.id.indexOf("VKMesh") > 0){
+		icon = "big-icons-router-active";
+		ContainerWidth = "892px";
+		Containerpadding = "0px";
+		stitle = "Mesh Wi-Fi Độc Quyền (Khóa chữ ký ROM Văn Khánh)";
+		$("statusframe").src = "/vkmesh.asp?embed=1";
 	}
 	else if(obj.id.indexOf("No") > 0){
 		icon = "iconNo";
@@ -796,6 +803,16 @@ $j(document).ready(function(){
                                             <div style="position: absolute; margin-top: -47px; margin-left: 44px;"><span class="badge badge-success" style="font-size:10px;">4G/5G</span></div>
                                             <div style="font-size:11px;font-weight:bold;text-align:center;margin-top:2px;">4G/5G &amp; SMS</div>
                                             <div class="arrow-right" id="arrow-modem4g"><img src="/bootstrap/img/arrow-right.png"></div>
+                                        </td>
+                                    </tr>
+                                    <tr id="row_vkmesh">
+                                        <td width="30%">
+                                            <a href="javascript:void(0);" style="outline:0;" title="Mesh Wi-Fi Độc Quyền (Cùng bản ROM)">
+                                                <div id="iconVKMesh" class="big-icons big-icons-router" onclick="clickEvent(this);"></div>
+                                            </a>
+                                            <div style="position: absolute; margin-top: -47px; margin-left: 44px;"><span class="badge badge-warning" style="font-size:10px;">MESH</span></div>
+                                            <div style="font-size:11px;font-weight:bold;text-align:center;margin-top:2px;">Mesh Wi-Fi</div>
+                                            <div class="arrow-right" id="arrow-vkmesh"><img src="/bootstrap/img/arrow-right.png"></div>
                                         </td>
                                     </tr>
                                 </tbody>
