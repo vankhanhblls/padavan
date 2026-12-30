@@ -9,10 +9,10 @@ include $(ROOTDIR)/user/shared/boards.mk
 PROJECT_HOME_URL="https:\/\/bitbucket.org\/padavan\/rt-n56u\/"
 PROJECT_HOME_URL_MOD="https:\/\/github.com\/hanwckf\/rt-n56u\/"
 
-LABEL_COPYRIGHT_TEXT='Hỗ trợ kỹ thuật: <b>Văn Khánh</b> | Tel/Zalo: <a href="tel:0325456250">0325456250</a> | Email: <a href="mailto:admin@vankhanh2001.io.vn">admin@vankhanh2001.io.vn</a> — Padavan Firmware'
+LABEL_COPYRIGHT_TEXT=<b>VĂN KHÁNH<\/b> | Hỗ trợ Tel\/Zalo: <a href="tel:0325456250">0325456250<\/a> | Email: <a href="mailto:admin@vankhanh2001.io.vn">admin@vankhanh2001.io.vn<\/a>
 
 BOARD_PATTERN=s/ZVMODELVZ/$(CONFIG_FIRMWARE_PRODUCT_ID)/g
-COPYR_PATTERN=s/ZVCOPYRVZ/$(LABEL_COPYRIGHT_TEXT)/g
+COPYR_PATTERN='s/ZVCOPYRVZ/$(LABEL_COPYRIGHT_TEXT)/g'
 DWURL_PATTERN=s/ZVDWURLVZ/$(PROJECT_HOME_URL)/g
 DWURL_MOD_PATTERN=s/ZVMODWURLVZ/$(PROJECT_HOME_URL_MOD)/g
 

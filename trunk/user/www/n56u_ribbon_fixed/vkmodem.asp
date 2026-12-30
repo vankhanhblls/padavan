@@ -90,11 +90,15 @@ function renderSignalBars(bars) {
 }
 
 function syncTimeNow() {
-	showToast('Đang đồng bộ giờ từ Mạng / SIM 4G-5G...', false);
+	showToast('Đang đồng bộ giờ từ Mạng / Sóng SIM 4G-5G...', false);
 	apiGet('sync_time', '', function(res) {
-		if (!res || !res.ok) { showToast('Đồng bộ giờ chưa thành công', true); return; }
+		if (!res || !res.ok) {
+			showToast((res && res.error) ? res.error : 'Đồng bộ giờ chưa thành công', true);
+			return;
+		}
 		$j('#st_time').text(res.router_time || '');
-		showToast('Đã đồng bộ chuẩn giờ hệ thống: ' + (res.router_time || ''), false);
+		var srcTxt = res.source ? (' [' + res.source + ']') : '';
+		showToast('Đã đồng bộ chuẩn giờ: ' + (res.router_time || '') + srcTxt, false);
 	});
 }
 

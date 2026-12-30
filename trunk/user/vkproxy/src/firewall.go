@@ -69,9 +69,10 @@ func ensureNoHWNatBypass(active bool) {
 	if !active {
 		return
 	}
-	// Disable hw_nat offloading when Kill-Switch / per-device proxy is active so pre-existing WAN flows
-	// cannot bypass iptables FORWARD DROP / PREROUTING REDIRECT rules.
+	// Disable hw_nat & software fastnat offloading when Kill-Switch / per-device proxy is active
+	// so pre-existing WAN flows cannot bypass iptables FORWARD DROP / PREROUTING REDIRECT rules.
 	_ = runCmd("sh", "-c", "lsmod | grep -q '^hw_nat ' && rmmod hw_nat 2>/dev/null || true")
+	_ = os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_fastnat", []byte("0\n"), 0644)
 }
 
 // applyFirewallLocked atomically swaps IPv4 iptables, IPv6 ip6tables & L2 ebtables chains (A <-> B)
@@ -136,21 +137,25 @@ func (s *AppState) applyFirewallLocked() error {
 		// =========================================================================
 		for _, dev := range s.cfg.Devices {
 			mac := strings.ToUpper(strings.TrimSpace(dev.MAC))
-			if mac == "" || dev.Slot <= 0 {
+			if mac == "" {
 				continue
 			}
 			switch dev.Mode {
 			case "proxy":
+				if dev.Slot <= 0 {
+					continue
+				}
 				dnsPort := fmt.Sprintf("%d", BaseDNSPort+dev.Slot)
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", dnsPort)
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", dnsPort)
-			case "direct":
-				// Direct devices keep using normal router DNS and normal WAN
+			case "direct", "block":
+				// Direct & blocked devices bypass DefaultMode proxy NAT (blocked devices are dropped in filter below)
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
 			}
+			// case "default": intentionally fall through to DefaultMode rules below!
 		}
 
-		// Default policy DNS interception for unassigned devices (explicit direct devices already returned above!)
+		// Default policy DNS interception for unassigned & Mode="default" devices
 		if s.cfg.DefaultMode == "proxy" && s.cfg.DefaultNodeID != "" {
 			_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", fmt.Sprintf("%d", DefaultDNS))
 			_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", fmt.Sprintf("%d", DefaultDNS))
@@ -170,11 +175,11 @@ func (s *AppState) applyFirewallLocked() error {
 		// =========================================================================
 		for _, dev := range s.cfg.Devices {
 			mac := strings.ToUpper(strings.TrimSpace(dev.MAC))
-			if mac == "" || dev.Slot <= 0 {
+			if mac == "" {
 				continue
 			}
 
-			// 1. Per-device L2/L3 Isolation
+			// 1. Per-device L2/L3 Isolation (applies in ALL modes including "default")
 			if dev.Isolate {
 				hasAnyIsolated = true
 				_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-o", "br0", "-j", "DROP")
@@ -192,6 +197,8 @@ func (s *AppState) applyFirewallLocked() error {
 				if dev.BlockAdminUI {
 					_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "-m", "multiport", "--dports", "80,443,22,23,7681,18443", "-j", "DROP")
 				}
+			} else if dev.BlockAdminUI {
+				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "-m", "multiport", "--dports", "80,443,22,23,7681,18443", "-j", "DROP")
 			}
 
 			// 2. Per-device WebRTC Leak Protection
@@ -201,9 +208,12 @@ func (s *AppState) applyFirewallLocked() error {
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-m", "multiport", "--dports", "1900,5353", "-j", "DROP")
 			}
 
-			// 3. Per-device Mode: proxy / block / direct
+			// 3. Per-device Mode: proxy / block / direct / default
 			switch dev.Mode {
 			case "proxy":
+				if dev.Slot <= 0 {
+					continue
+				}
 				hasActiveProxyOrKill = true
 				redirPort := fmt.Sprintf("%d", BaseRedirPort+dev.Slot)
 
@@ -213,59 +223,61 @@ func (s *AppState) applyFirewallLocked() error {
 				// Redirect all external TCP (including HTTPS, DoH, DoT 853) to this device's dedicated Xray inbound
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "-j", "REDIRECT", "--to-ports", redirPort)
 
-				// Block DoT/QUIC/direct UDP DNS & enforce strict IPv4 + IPv6 Kill-Switch!
+				// Block any un-redirected DNS to local dnsmasq (port 53) & ALL IPv6/DNSv6 leaks
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "DROP")
+				if ip6OK {
+					_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", mac, "-j", "DROP")
+					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
+					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "DROP")
+					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "853", "-j", "DROP")
+				}
 				if dev.KillSwitch {
 					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "!", "-o", "br0", "-j", "DROP")
-					if ip6OK {
-						_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", mac, "-j", "DROP")
-						_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
-						_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "DROP")
-					}
 				} else {
-					// Even if Kill-Switch manually unchecked, never allow UDP/53 or UDP/853 or IPv6 DNS leak!
+					// Even if Kill-Switch unchecked, never allow direct UDP/53, QUIC/443, DoT/853 leak!
 					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-m", "multiport", "--dports", "53,443,853", "!", "-o", "br0", "-j", "DROP")
-					if ip6OK {
-						_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
-						_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
-					}
+					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "853", "!", "-o", "br0", "-j", "DROP")
+					// Keep this device independent of DefaultMode catch-all rules below
+					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
 				}
 
 			case "block":
 				hasActiveProxyOrKill = true
-				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
+				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
+				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "DROP")
 				_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "!", "-o", "br0", "-j", "DROP")
 				if ip6OK {
 					_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", mac, "-j", "DROP")
+					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
+					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "DROP")
+				}
+
+			case "direct":
+				// Explicit direct device: skip all DefaultMode catch-all rules below!
+				_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
+				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
+				if ip6OK {
+					_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
+					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
 				}
 			}
+			// case "default": intentionally falls through to DefaultMode below!
 		}
 
-		// Global WebRTC block for unassigned devices if enabled
+		// Global WebRTC block for unassigned & Mode="default" devices if enabled
 		if s.cfg.GlobalBlockWebRTC {
 			_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-p", "udp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309", "-j", "DROP")
 			_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-p", "tcp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309", "-j", "DROP")
 		}
 
-		// Default policy for unassigned devices
+		// Default policy for unassigned & Mode="default" devices
 		switch s.cfg.DefaultMode {
 		case "proxy":
 			if s.cfg.DefaultNodeID != "" {
 				hasActiveProxyOrKill = true
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-d", lanSubnet, "-j", "RETURN")
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-p", "tcp", "-j", "REDIRECT", "--to-ports", fmt.Sprintf("%d", DefaultRedir))
-				for _, dev := range s.cfg.Devices {
-					if dev.Mode == "direct" && dev.MAC != "" {
-						m := strings.ToUpper(dev.MAC)
-						_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", m, "-j", "RETURN")
-						_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", m, "-j", "RETURN")
-						if ip6OK {
-							_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", m, "-j", "RETURN")
-							_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", m, "-j", "RETURN")
-						}
-					}
-				}
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-p", "udp", "--dport", "53", "-j", "DROP")
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-p", "tcp", "--dport", "53", "-j", "DROP")
 				_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "!", "-o", "br0", "-j", "DROP")
@@ -273,22 +285,18 @@ func (s *AppState) applyFirewallLocked() error {
 					_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-j", "DROP")
 					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "udp", "--dport", "53", "-j", "DROP")
 					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "tcp", "--dport", "53", "-j", "DROP")
+					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "tcp", "--dport", "853", "-j", "DROP")
 				}
 			}
 		case "block":
 			hasActiveProxyOrKill = true
-			for _, dev := range s.cfg.Devices {
-				if dev.Mode == "direct" && dev.MAC != "" {
-					m := strings.ToUpper(dev.MAC)
-					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", m, "-j", "RETURN")
-					if ip6OK {
-						_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", m, "-j", "RETURN")
-					}
-				}
-			}
+			_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-p", "udp", "--dport", "53", "-j", "DROP")
+			_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-p", "tcp", "--dport", "53", "-j", "DROP")
 			_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "!", "-o", "br0", "-j", "DROP")
 			if ip6OK {
 				_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-j", "DROP")
+				_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "udp", "--dport", "53", "-j", "DROP")
+				_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "tcp", "--dport", "53", "-j", "DROP")
 			}
 		}
 	}

@@ -58,6 +58,12 @@ jobs:
           for m in $TARGETS; do
             echo "=== Building $m ==="
             fakeroot ./build_firmware_modify "$m"
+            echo "=== Verifying VI.dict copyright substitution ==="
+            grep -q "VĂN KHÁNH" romfs/www/VI.dict || { echo "ERROR: VĂN KHÁNH missing in romfs/www/VI.dict!"; exit 1; }
+            if grep -q "ZVCOPYRVZ" romfs/www/VI.dict; then
+              echo "ERROR: ZVCOPYRVZ was NOT replaced in romfs/www/VI.dict!"
+              exit 1
+            fi
             TRX_FILE=$(ls -1 images/*.trx | head -n 1)
             TRX_SIZE=$(stat -c %s "$TRX_FILE")
             echo "Built $m: $TRX_FILE ($TRX_SIZE bytes, max safe $MAX_SAFE_SIZE bytes)"

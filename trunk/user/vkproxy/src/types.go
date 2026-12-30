@@ -23,8 +23,10 @@ const (
 	HTTPListen    = "127.0.0.1:18080"
 	BaseRedirPort   = 13000
 	BaseDNSPort     = 14000
+	BaseSocksPort   = 15000
 	DefaultRedir    = 12345
 	DefaultDNS      = 12353
+	DefaultSocks    = 12355
 	MeshROMMagic    = "VANKHANH_PADAVAN_MIR3P_MESH"
 	MeshROMVersion  = "VK-R3P-2026.1"
 	MeshControlPort = 18443
@@ -80,7 +82,7 @@ type DeviceRule struct {
 	Name         string `json:"name"`
 	LastIP       string `json:"last_ip"`
 	Slot         int    `json:"slot"` // 1..200
-	Mode         string `json:"mode"` // direct, proxy, block
+	Mode         string `json:"mode"` // default, direct, proxy, block
 	NodeID       string `json:"node_id"`
 	KillSwitch   bool   `json:"kill_switch"`
 	BlockWebRTC  bool   `json:"block_webrtc"`
@@ -137,19 +139,21 @@ type Config struct {
 }
 
 type AppState struct {
-	mu           sync.Mutex
-	cfg          Config
-	xrayRunning  bool
-	activeOut    map[string]bool // outbound tags currently loaded in Xray
-	activeIn     map[string]bool // inbound tags currently loaded in Xray
-	activeRules  map[string]bool // rule tags currently loaded in Xray
-	checking     bool
-	checkProg    int
-	checkTotal   int
-	activeFWTag  string // "A" or "B" for atomic iptables chain swap
-	meshPeers    map[string]*MeshPeer
-	meshLastErr  string
-	meshLinked   bool
+	mu                 sync.Mutex
+	cfg                Config
+	xrayRunning        bool
+	activeOut          map[string]bool // outbound tags currently loaded in Xray
+	activeIn           map[string]bool // inbound tags currently loaded in Xray
+	activeRules        map[string]bool // rule tags currently loaded in Xray
+	dnsMgr             *DNSProxyManager
+	checking           bool
+	checkProg          int
+	checkTotal         int
+	activeFWTag        string // "A" or "B" for atomic iptables chain swap
+	meshPeers          map[string]*MeshPeer
+	meshLastErr        string
+	meshLinked         bool
+	lastTimeSyncSource string
 }
 
 func defaultConfig() Config {
@@ -188,6 +192,11 @@ func loadConfig() Config {
 	}
 	if cfg.Devices == nil {
 		cfg.Devices = []DeviceRule{}
+	}
+	for i := range cfg.Devices {
+		if cfg.Devices[i].Mode == "" {
+			cfg.Devices[i].Mode = "default"
+		}
 	}
 	if cfg.DefaultMode == "" {
 		cfg.DefaultMode = "direct"

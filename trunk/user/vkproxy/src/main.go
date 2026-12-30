@@ -119,14 +119,15 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		running := xrayAPIReady()
 		appState.xrayRunning = running
 		resp := map[string]interface{}{
-			"ok":            true,
-			"xray_running":  running,
-			"checking":      appState.checking,
-			"check_prog":    appState.checkProg,
-			"check_total":   appState.checkTotal,
-			"config":        appState.cfg,
-			"devices":       devs,
-			"router_time":   time.Now().Format("02/01/2006 15:04:05"),
+			"ok":               true,
+			"xray_running":     running,
+			"checking":         appState.checking,
+			"check_prog":       appState.checkProg,
+			"check_total":      appState.checkTotal,
+			"config":           appState.cfg,
+			"devices":          devs,
+			"router_time":      time.Now().Format("02/01/2006 15:04:05"),
+			"time_sync_source": appState.lastTimeSyncSource,
 		}
 		appState.mu.Unlock()
 		writeJSON(w, resp)
@@ -330,8 +331,8 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mode := req.Mode
-		if mode != "direct" && mode != "proxy" && mode != "block" {
-			mode = "direct"
+		if mode != "default" && mode != "direct" && mode != "proxy" && mode != "block" {
+			mode = "default"
 		}
 		appState.mu.Lock()
 		if mode == "proxy" {
@@ -390,6 +391,8 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 
 	case "set_global":
 		appState.mu.Lock()
+		oldDefMode := appState.cfg.DefaultMode
+		oldDefNode := appState.cfg.DefaultNodeID
 		if req.Enabled != nil {
 			appState.cfg.Enabled = *req.Enabled
 		}
@@ -414,17 +417,30 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			if appState.cfg.DefaultMode == "proxy" && appState.cfg.DefaultNodeID != "" {
 				if node, ok := appState.findNodeLocked(appState.cfg.DefaultNodeID); ok {
 					_ = appState.apiEnsureOutboundLocked(node)
-					_ = appState.apiSetRuleLocked("rule_default", []string{"in_default"}, "node_"+node.ID)
-					_ = appState.apiSetRuleLocked("rule_dns_default", []string{"dns_default"}, "dns_out_"+node.ID)
+					if appState.dnsMgr != nil {
+						_ = appState.dnsMgr.EnsureSlot(0)
+					}
+					_ = appState.apiSetRuleLocked("rule_default", []string{"in_default", "socks_default"}, "node_"+node.ID)
+					if oldDefMode == "proxy" && oldDefNode != appState.cfg.DefaultNodeID {
+						appState.apiBounceDefaultInboundLocked()
+					}
 				}
 			} else {
-				_ = appState.apiSetRuleLocked("rule_default", []string{"in_default"}, "block")
-				_ = appState.apiSetRuleLocked("rule_dns_default", []string{"dns_default"}, "block")
+				_ = appState.apiSetRuleLocked("rule_default", []string{"in_default", "socks_default"}, "block")
+				if appState.dnsMgr != nil {
+					appState.dnsMgr.StopSlot(0)
+				}
 			}
 			_ = appState.applyFirewallLocked()
+			if oldDefNode != "" && oldDefNode != appState.cfg.DefaultNodeID && !appState.isNodeUsedLocked(oldDefNode) {
+				appState.apiRemoveOutboundLocked("node_" + oldDefNode)
+			}
 		} else {
 			clearAllVKFirewall()
 			appState.activeFWTag = ""
+			if appState.dnsMgr != nil {
+				appState.dnsMgr.StopAll()
+			}
 			_ = exec.Command("killall", "xray").Run()
 			appState.xrayRunning = false
 		}
@@ -441,11 +457,17 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		})
 
 	case "sync_time":
-		_ = exec.Command("/usr/bin/sync_time_auto.sh").Run()
-		syncLocalTimezone()
+		src, ts, ok := SyncTimeSmart()
+		if ok {
+			appState.mu.Lock()
+			appState.lastTimeSyncSource = src
+			appState.mu.Unlock()
+		}
 		writeJSON(w, map[string]interface{}{
-			"ok":          true,
-			"router_time": time.Now().Format("02/01/2006 15:04:05"),
+			"ok":          ok,
+			"source":      src,
+			"router_time": ts,
+			"error":       func() string { if ok { return "" }; return "Chưa nhận được tín hiệu giờ từ mạng hoặc sóng SIM 4G/5G" }(),
 		})
 
 	case "modem_status":
@@ -728,6 +750,7 @@ func main() {
 		activeOut:   map[string]bool{},
 		activeIn:    map[string]bool{},
 		activeRules: map[string]bool{},
+		dnsMgr:      newDNSProxyManager(),
 		meshPeers:   map[string]*MeshPeer{},
 	}
 
@@ -736,6 +759,19 @@ func main() {
 		clearAllVKFirewall()
 		_ = exec.Command("killall", "xray").Run()
 		_ = exec.Command("killall", "vkproxy-ctl").Run()
+		return
+
+	case "sync-time":
+		// Ask running daemon first (shares modemMu lock cleanly!), otherwise sync directly standalone
+		resp, err := (&http.Client{Timeout: 15 * time.Second}).Get("http://" + HTTPListen + "/api?action=sync_time")
+		if err == nil {
+			_ = resp.Body.Close()
+			return
+		}
+		_, _, ok := SyncTimeSmart()
+		if !ok {
+			os.Exit(1)
+		}
 		return
 
 	case "apply-fw":
@@ -758,6 +794,7 @@ func main() {
 
 		appState.mu.Lock()
 		if appState.cfg.Enabled && appState.cfg.Mesh.Role != "node" {
+			appState.dnsMgr.SyncFromConfig(appState.cfg)
 			if err := appState.startXrayLocked(); err != nil {
 				logApp("Cảnh báo khi khởi động Xray: %v", err)
 			}
@@ -768,6 +805,7 @@ func main() {
 		}
 		appState.mu.Unlock()
 		startMeshServerAndLoops()
+		startAutoTimeSyncLoop()
 
 		// Background Xray health watchdog (auto-recovers if Xray ever dies unexpectedly)
 		go func() {

@@ -30,7 +30,7 @@
 .vk-card { background: #f9fafb; border: 1px solid #ddd; border-radius: 4px; padding: 10px 12px; margin-bottom: 10px; }
 .vk-table th, .vk-table td { vertical-align: middle !important; font-size: 12px; padding: 5px 6px !important; }
 .vk-select { width: 100%; max-width: 215px; margin-bottom: 0 !important; font-size: 12px; height: 26px; padding: 2px 4px; }
-.vk-mode { width: 115px; margin-bottom: 0 !important; font-size: 12px; height: 26px; padding: 2px 4px; }
+.vk-mode { width: 150px; margin-bottom: 0 !important; font-size: 12px; height: 26px; padding: 2px 4px; }
 .vk-toast { display:none; padding: 8px 12px; border-radius: 4px; margin-bottom: 10px; font-weight: bold; }
 .vk-toast-ok { background: #dff0d8; color: #3c763d; border: 1px solid #d6e9c6; }
 .vk-toast-err { background: #f2dede; color: #a94442; border: 1px solid #ebccd1; }
@@ -119,14 +119,18 @@ function renderAll() {
 
 	var okCnt = 0, proxiedDevs = 0;
 	for (var i = 0; i < nodes.length; i++) if (nodes[i].status === 'ok') okCnt++;
-	for (var j = 0; j < devs.length; j++) if (devs[j].mode === 'proxy') proxiedDevs++;
+	var defIsProxy = (cfg.default_mode === 'proxy' && !!cfg.default_node_id);
+	for (var j = 0; j < devs.length; j++) {
+		var dm = devs[j].mode || 'default';
+		if (dm === 'proxy' || (dm === 'default' && defIsProxy)) proxiedDevs++;
+	}
 
 	$j('#st_service').html(vkData.xray_running
 		? '<span class="vk-badge vk-ok">ĐANG HOẠT ĐỘNG</span>'
 		: '<span class="vk-badge vk-fail">ĐÃ TẮT</span>');
 	$j('#st_nodes').text(okCnt + ' khả dụng / ' + nodes.length + ' tổng');
 	$j('#st_devs').text(proxiedDevs + ' đang dùng Proxy / ' + devs.length + ' thiết bị');
-	$j('#st_time').text(vkData.router_time || '');
+	$j('#st_time').text(vkData.router_time || '').attr('title', vkData.time_sync_source ? ('Nguồn giờ: ' + vkData.time_sync_source) : '');
 
 	$j('#g_enabled').prop('checked', !!cfg.enabled);
 	$j('#g_webrtc').prop('checked', !!cfg.global_block_webrtc);
@@ -148,6 +152,19 @@ function renderAll() {
 	renderSubs(subs);
 }
 
+function getDefaultDesc(cfg, nodes) {
+	var dm = (cfg && cfg.default_mode) || 'direct';
+	if (dm === 'block') return 'Ngắt mạng';
+	if (dm === 'proxy') {
+		var nid = cfg.default_node_id || '';
+		for (var i = 0; i < nodes.length; i++) {
+			if (nodes[i].id === nid) return '[' + nodes[i].protocol.toUpperCase() + '] ' + nodes[i].name;
+		}
+		return 'Chưa chọn máy chủ mặc định';
+	}
+	return 'Mạng gốc (Trực tiếp)';
+}
+
 function renderDevices(devs, nodes) {
 	var tbody = $j('#tbl_devices tbody');
 	tbody.empty();
@@ -155,8 +172,12 @@ function renderDevices(devs, nodes) {
 		tbody.append('<tr><td colspan="8" style="text-align:center;color:#777;">Chưa phát hiện thiết bị nào đang kết nối.</td></tr>');
 		return;
 	}
+	var cfg = (vkData && vkData.config) || {};
+	var defDesc = getDefaultDesc(cfg, nodes);
+
 	for (var i = 0; i < devs.length; i++) {
 		var d = devs[i];
+		var mode = d.mode || 'default';
 		var macId = d.mac.replace(/:/g, '');
 		var dot = d.online ? '<span class="vk-dot vk-dot-on" title="Đang kết nối"></span>' : '<span class="vk-dot vk-dot-off" title="Ngoại tuyến"></span>';
 
@@ -170,14 +191,17 @@ function renderDevices(devs, nodes) {
 			nodeOpts += '<option value="' + escHtml(n.id) + '"' + sel + '>' + escHtml(tag) + '</option>';
 		}
 
+		var defHintHtml = '<div id="ddh_' + macId + '" class="vk-small" style="margin-top:2px;color:#2980b9;' + (mode==='default'?'':'display:none;') + '">↳ Theo mặc định: <b>' + escHtml(defDesc) + '</b></div>';
+
 		tbody.append('<tr id="dev_row_' + macId + '">' +
 			'<td>' + dot + '<b>' + escHtml(d.hostname) + '</b><div class="vk-small">' + escHtml(d.ip || '-') + ' | ' + escHtml(d.mac) + '</div></td>' +
 			'<td><select class="vk-mode" id="dm_' + macId + '" onchange="onDevModeChange(\'' + macId + '\')">' +
-				'<option value="direct"' + (d.mode==='direct'?' selected':'') + '>Mạng mặc định</option>' +
-				'<option value="proxy"' + (d.mode==='proxy'?' selected':'') + '>Dùng VPN / Proxy</option>' +
-				'<option value="block"' + (d.mode==='block'?' selected':'') + '>Ngắt mạng</option>' +
+				'<option value="default"' + (mode==='default'?' selected':'') + '>Theo mạng mặc định</option>' +
+				'<option value="proxy"' + (mode==='proxy'?' selected':'') + '>Dùng VPN / Proxy riêng</option>' +
+				'<option value="direct"' + (mode==='direct'?' selected':'') + '>Mạng gốc (Trực tiếp)</option>' +
+				'<option value="block"' + (mode==='block'?' selected':'') + '>Ngắt mạng</option>' +
 			'</select></td>' +
-			'<td><select class="vk-select" id="dn_' + macId + '" ' + (d.mode!=='proxy'?'disabled':'') + '>' + nodeOpts + '</select></td>' +
+			'<td><select class="vk-select" id="dn_' + macId + '" ' + (mode!=='proxy'?'disabled':'') + '>' + nodeOpts + '</select>' + defHintHtml + '</td>' +
 			'<td class="vk-chk-col"><input type="checkbox" id="dks_' + macId + '" ' + (d.kill_switch?'checked':'') + ' title="Khóa kết nối gốc khi đổi hoặc khi Proxy mất kết nối"></td>' +
 			'<td class="vk-chk-col"><input type="checkbox" id="dw_' + macId + '" ' + (d.block_webrtc?'checked':'') + ' title="Chặn rò rỉ địa chỉ IP thật qua trình duyệt (WebRTC)"></td>' +
 			'<td class="vk-chk-col"><input type="checkbox" id="di_' + macId + '" ' + (d.isolate?'checked':'') + ' title="Không cho thiết bị này nhìn thấy các thiết bị khác trong mạng"></td>' +
@@ -190,7 +214,8 @@ function renderDevices(devs, nodes) {
 function onDevModeChange(macId) {
 	var m = $j('#dm_' + macId).val();
 	$j('#dn_' + macId).prop('disabled', m !== 'proxy');
-	if (m === 'proxy') $j('#dks_' + macId).prop('checked', true);
+	$j('#ddh_' + macId).toggle(m === 'default');
+	if (m === 'proxy' || m === 'default') $j('#dks_' + macId).prop('checked', true);
 }
 
 function saveDevice(mac, name, ip) {
@@ -224,7 +249,7 @@ function addManualDevice() {
 		return;
 	}
 	apiPost({
-		action: 'set_device', mac: mac, name: name, mode: 'direct',
+		action: 'set_device', mac: mac, name: name, mode: 'default',
 		kill_switch: true, block_webrtc: false, isolate: false, block_admin_ui: false
 	}, function(res) {
 		if (!res || !res.ok) { showToast((res && res.error) ? res.error : 'Không thêm được thiết bị', true); return; }
@@ -255,11 +280,15 @@ function saveGlobal() {
 }
 
 function syncTimeNow() {
-	showToast('Đang đồng bộ giờ chuẩn...', false);
+	showToast('Đang đồng bộ giờ chuẩn (Mạng / Sóng SIM 4G-5G)...', false);
 	apiGet('sync_time', '', function(res) {
-		if (!res || !res.ok) { showToast('Đồng bộ giờ chưa thành công', true); return; }
+		if (!res || !res.ok) {
+			showToast((res && res.error) ? res.error : 'Đồng bộ giờ chưa thành công', true);
+			return;
+		}
 		$j('#st_time').text(res.router_time || '');
-		showToast('Đã cập nhật giờ chuẩn: ' + (res.router_time || ''), false);
+		var srcTxt = res.source ? (' [' + res.source + ']') : '';
+		showToast('Đã cập nhật giờ chuẩn: ' + (res.router_time || '') + srcTxt, false);
 	});
 }
 
@@ -501,15 +530,15 @@ function vkBoot() {
 								<div>
 									<b>Mặc định cho thiết bị mới:</b>
 									<select id="g_def_mode" class="vk-mode" onchange="$j('#g_def_node').toggle($j(this).val()==='proxy')">
-										<option value="direct">Mạng mặc định</option>
-										<option value="proxy">Dùng Proxy mặc định</option>
+										<option value="direct">Mạng gốc (Trực tiếp)</option>
+										<option value="proxy">Dùng VPN / Proxy mặc định</option>
 										<option value="block">Ngắt mạng</option>
 									</select>
 									<select id="g_def_node" class="vk-select" style="display:none;"></select>
 									<button type="button" class="btn btn-small btn-success" onclick="saveGlobal()" style="margin-left:8px;">Lưu cài đặt chung</button>
 								</div>
 								<div class="vk-small" style="margin-top:6px;">
-									* Cho phép gắn riêng từng VPN/Proxy cho mỗi thiết bị. Khi thay đổi Proxy trên một thiết bị, các thiết bị khác vẫn giữ nguyên kết nối và không bị lộ IP gốc.
+									* Thiết bị để chế độ <b>"Theo mạng mặc định"</b> sẽ tự động chạy theo tùy chọn phía trên. Thiết bị chọn <b>"Dùng VPN / Proxy riêng"</b> sẽ chạy độc lập, đổi Proxy không ảnh hưởng máy khác và không lộ IP/DNS gốc.
 								</div>
 							</div>
 

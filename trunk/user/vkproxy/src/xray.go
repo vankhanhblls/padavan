@@ -269,21 +269,6 @@ func buildStreamSettings(node ProxyNode) map[string]interface{} {
 	return ss
 }
 
-func buildDNSOutboundConfig(nodeID string) map[string]interface{} {
-	return map[string]interface{}{
-		"tag":      "dns_out_" + nodeID,
-		"protocol": "dns",
-		"settings": map[string]interface{}{
-			"network": "tcp",
-			"address": "8.8.8.8",
-			"port":    53,
-		},
-		"proxySettings": map[string]interface{}{
-			"tag": "node_" + nodeID,
-		},
-	}
-}
-
 func buildDeviceInbounds(slot int) []map[string]interface{} {
 	return []map[string]interface{}{
 		{
@@ -301,14 +286,13 @@ func buildDeviceInbounds(slot int) []map[string]interface{} {
 			},
 		},
 		{
-			"tag":      fmt.Sprintf("dns_dev_%d", slot),
-			"listen":   "0.0.0.0",
-			"port":     BaseDNSPort + slot,
-			"protocol": "dokodemo-door",
+			"tag":      fmt.Sprintf("socks_dev_%d", slot),
+			"listen":   "127.0.0.1",
+			"port":     BaseSocksPort + slot,
+			"protocol": "socks",
 			"settings": map[string]interface{}{
-				"address": "8.8.8.8",
-				"port":    53,
-				"network": "tcp,udp",
+				"auth": "noauth",
+				"udp":  false,
 			},
 		},
 	}
@@ -331,14 +315,13 @@ func buildDefaultInbounds() []map[string]interface{} {
 			},
 		},
 		{
-			"tag":      "dns_default",
-			"listen":   "0.0.0.0",
-			"port":     DefaultDNS,
-			"protocol": "dokodemo-door",
+			"tag":      "socks_default",
+			"listen":   "127.0.0.1",
+			"port":     DefaultSocks,
+			"protocol": "socks",
 			"settings": map[string]interface{}{
-				"address": "8.8.8.8",
-				"port":    53,
-				"network": "tcp,udp",
+				"auth": "noauth",
+				"udp":  false,
 			},
 		},
 	}
@@ -413,29 +396,17 @@ func (s *AppState) buildFullXrayConfigLocked() map[string]interface{} {
 	if s.cfg.DefaultMode == "proxy" && s.cfg.DefaultNodeID != "" {
 		if node, ok := s.findNodeLocked(s.cfg.DefaultNodeID); ok {
 			outTag := "node_" + node.ID
-			dnsOutTag := "dns_out_" + node.ID
 			if !s.activeOut[outTag] {
 				outbounds = append(outbounds, buildOutboundConfig(node, outTag))
 				s.activeOut[outTag] = true
 			}
-			if !s.activeOut[dnsOutTag] {
-				outbounds = append(outbounds, buildDNSOutboundConfig(node.ID))
-				s.activeOut[dnsOutTag] = true
-			}
 			rules = append(rules, map[string]interface{}{
 				"type":        "field",
 				"ruleTag":     "rule_default",
-				"inboundTag":  []string{"in_default"},
+				"inboundTag":  []string{"in_default", "socks_default"},
 				"outboundTag": outTag,
 			})
-			rules = append(rules, map[string]interface{}{
-				"type":        "field",
-				"ruleTag":     "rule_dns_default",
-				"inboundTag":  []string{"dns_default"},
-				"outboundTag": dnsOutTag,
-			})
 			s.activeRules["rule_default"] = true
-			s.activeRules["rule_dns_default"] = true
 		}
 	}
 
@@ -451,31 +422,18 @@ func (s *AppState) buildFullXrayConfigLocked() map[string]interface{} {
 			}
 			if node, ok := s.findNodeLocked(dev.NodeID); ok {
 				outTag := "node_" + node.ID
-				dnsOutTag := "dns_out_" + node.ID
 				if !s.activeOut[outTag] {
 					outbounds = append(outbounds, buildOutboundConfig(node, outTag))
 					s.activeOut[outTag] = true
 				}
-				if !s.activeOut[dnsOutTag] {
-					outbounds = append(outbounds, buildDNSOutboundConfig(node.ID))
-					s.activeOut[dnsOutTag] = true
-				}
 				rTag := fmt.Sprintf("rule_dev_%d", dev.Slot)
-				rDnsTag := fmt.Sprintf("rule_dns_%d", dev.Slot)
 				rules = append(rules, map[string]interface{}{
 					"type":        "field",
 					"ruleTag":     rTag,
-					"inboundTag":  []string{fmt.Sprintf("in_dev_%d", dev.Slot)},
+					"inboundTag":  []string{fmt.Sprintf("in_dev_%d", dev.Slot), fmt.Sprintf("socks_dev_%d", dev.Slot)},
 					"outboundTag": outTag,
 				})
-				rules = append(rules, map[string]interface{}{
-					"type":        "field",
-					"ruleTag":     rDnsTag,
-					"inboundTag":  []string{fmt.Sprintf("dns_dev_%d", dev.Slot)},
-					"outboundTag": dnsOutTag,
-				})
 				s.activeRules[rTag] = true
-				s.activeRules[rDnsTag] = true
 			}
 		}
 	}
@@ -555,6 +513,10 @@ func (s *AppState) startXrayLocked() error {
 	for i := 0; i < 30; i++ {
 		if xrayAPIReady() {
 			s.xrayRunning = true
+			if s.dnsMgr != nil {
+				s.dnsMgr.SyncFromConfig(s.cfg)
+				s.dnsMgr.ResetAll()
+			}
 			logApp("Xray-core đã khởi động thành công (API %s)", XrayAPIServer)
 			return nil
 		}
@@ -595,19 +557,11 @@ func writeTempJSON(prefix string, obj interface{}) (string, error) {
 
 func (s *AppState) apiEnsureOutboundLocked(node ProxyNode) error {
 	tag := "node_" + node.ID
-	dnsTag := "dns_out_" + node.ID
-	var toAdd []interface{}
-	if !s.activeOut[tag] {
-		toAdd = append(toAdd, buildOutboundConfig(node, tag))
-	}
-	if !s.activeOut[dnsTag] {
-		toAdd = append(toAdd, buildDNSOutboundConfig(node.ID))
-	}
-	if len(toAdd) == 0 {
+	if s.activeOut[tag] {
 		return nil
 	}
 	f, err := writeTempJSON("ado", map[string]interface{}{
-		"outbounds": toAdd,
+		"outbounds": []interface{}{buildOutboundConfig(node, tag)},
 	})
 	if err != nil {
 		return err
@@ -618,7 +572,6 @@ func (s *AppState) apiEnsureOutboundLocked(node ProxyNode) error {
 		return fmt.Errorf("xray api ado: %v (%s)", err, strings.TrimSpace(out))
 	}
 	s.activeOut[tag] = true
-	s.activeOut[dnsTag] = true
 	return nil
 }
 
@@ -630,19 +583,12 @@ func (s *AppState) apiRemoveOutboundLocked(tag string) {
 		_, _ = runXrayAPI("rmo", "--server="+XrayAPIServer, tag)
 		delete(s.activeOut, tag)
 	}
-	if strings.HasPrefix(tag, "node_") {
-		dnsTag := "dns_out_" + strings.TrimPrefix(tag, "node_")
-		if s.activeOut[dnsTag] {
-			_, _ = runXrayAPI("rmo", "--server="+XrayAPIServer, dnsTag)
-			delete(s.activeOut, dnsTag)
-		}
-	}
 }
 
 func (s *AppState) apiEnsureDeviceInboundsLocked(slot int) error {
 	inTag := fmt.Sprintf("in_dev_%d", slot)
-	dnsTag := fmt.Sprintf("dns_dev_%d", slot)
-	if s.activeIn[inTag] && s.activeIn[dnsTag] {
+	socksTag := fmt.Sprintf("socks_dev_%d", slot)
+	if s.activeIn[inTag] && s.activeIn[socksTag] {
 		return nil
 	}
 	var toAdd []interface{}
@@ -665,11 +611,11 @@ func (s *AppState) apiEnsureDeviceInboundsLocked(slot int) error {
 		return fmt.Errorf("xray api adi: %v (%s)", err, strings.TrimSpace(out))
 	}
 	s.activeIn[inTag] = true
-	s.activeIn[dnsTag] = true
+	s.activeIn[socksTag] = true
 	return nil
 }
 
-// apiBounceDeviceInboundLocked closes stale TCP connections ONLY for this single device's slot
+// apiBounceDeviceInboundLocked closes stale TCP connections & flushes DNS cache ONLY for this single device's slot
 // while its iptables Kill-Switch remains locked (zero WAN IP leak, zero impact on any other device).
 func (s *AppState) apiBounceDeviceInboundLocked(slot int) {
 	inTag := fmt.Sprintf("in_dev_%d", slot)
@@ -686,14 +632,40 @@ func (s *AppState) apiBounceDeviceInboundLocked(slot int) {
 	if _, err := runXrayAPI("adi", "--server="+XrayAPIServer, f); err == nil {
 		s.activeIn[inTag] = true
 	}
+	if s.dnsMgr != nil {
+		s.dnsMgr.ResetSlot(slot)
+	}
+}
+
+// apiBounceDefaultInboundLocked refreshes connections ONLY for unassigned / Mode="default" devices
+// without touching any device configured with its own dedicated proxy!
+func (s *AppState) apiBounceDefaultInboundLocked() {
+	if s.activeIn["in_default"] {
+		_, _ = runXrayAPI("rmi", "--server="+XrayAPIServer, "in_default")
+		delete(s.activeIn, "in_default")
+	}
+	ib := buildDefaultInbounds()[0]
+	f, err := writeTempJSON("adi_def_bounce", map[string]interface{}{"inbounds": []interface{}{ib}})
+	if err == nil {
+		defer os.Remove(f)
+		if _, err := runXrayAPI("adi", "--server="+XrayAPIServer, f); err == nil {
+			s.activeIn["in_default"] = true
+		}
+	}
+	if s.dnsMgr != nil {
+		s.dnsMgr.ResetSlot(0)
+	}
 }
 
 func (s *AppState) apiRemoveDeviceInboundsLocked(slot int) {
-	for _, t := range []string{fmt.Sprintf("in_dev_%d", slot), fmt.Sprintf("dns_dev_%d", slot)} {
+	for _, t := range []string{fmt.Sprintf("in_dev_%d", slot), fmt.Sprintf("socks_dev_%d", slot)} {
 		if s.activeIn[t] {
 			_, _ = runXrayAPI("rmi", "--server="+XrayAPIServer, t)
 			delete(s.activeIn, t)
 		}
+	}
+	if s.dnsMgr != nil {
+		s.dnsMgr.StopSlot(slot)
 	}
 }
 
@@ -753,38 +725,39 @@ func (s *AppState) HotSwitchDeviceLocked(dev DeviceRule, oldDev *DeviceRule) err
 	}
 
 	ruleTag := fmt.Sprintf("rule_dev_%d", dev.Slot)
-	ruleDNSTag := fmt.Sprintf("rule_dns_%d", dev.Slot)
-	inTCP := []string{fmt.Sprintf("in_dev_%d", dev.Slot)}
-	inDNS := []string{fmt.Sprintf("dns_dev_%d", dev.Slot)}
+	inTags := []string{fmt.Sprintf("in_dev_%d", dev.Slot), fmt.Sprintf("socks_dev_%d", dev.Slot)}
 
 	switch dev.Mode {
 	case "proxy":
 		node, ok := s.findNodeLocked(dev.NodeID)
 		if !ok {
-			return fmt.Errorf("không tìm thấy node proxy %s", dev.NodeID)
+			return fmt.Errorf("không tìm thấy máy chủ proxy %s", dev.NodeID)
 		}
-		// 1. Add target outbound + DNS-over-TCP outbound first (other devices untouched)
+		// 1. Add target outbound first (other devices untouched)
 		if err := s.apiEnsureOutboundLocked(node); err != nil {
 			return err
 		}
-		// 2. Ensure dedicated per-device inbounds exist
+		// 2. Ensure dedicated per-device TCP + loopback SOCKS5 inbounds exist in Xray
 		if err := s.apiEnsureDeviceInboundsLocked(dev.Slot); err != nil {
 			return err
 		}
-		// 3. Apply atomic firewall BEFORE or while Kill-Switch is locked
+		// 3. Ensure dedicated zero-leak DNS proxy listener is up for this device slot
+		if s.dnsMgr != nil {
+			if err := s.dnsMgr.EnsureSlot(dev.Slot); err != nil {
+				return err
+			}
+		}
+		// 4. Apply atomic firewall BEFORE or while Kill-Switch is locked
 		if fwChanged {
 			if err := s.applyFirewallLocked(); err != nil {
 				return err
 			}
 		}
-		// 4. Atomically swap ONLY this device's TCP + DNS routing rules (gap hits blackhole -> 0% WAN leak!)
-		if err := s.apiSetRuleLocked(ruleTag, inTCP, "node_"+node.ID); err != nil {
+		// 5. Atomically swap ONLY this device's TCP + DNS-SOCKS5 routing rule (gap hits blackhole -> 0% WAN leak!)
+		if err := s.apiSetRuleLocked(ruleTag, inTags, "node_"+node.ID); err != nil {
 			return err
 		}
-		if err := s.apiSetRuleLocked(ruleDNSTag, inDNS, "dns_out_"+node.ID); err != nil {
-			return err
-		}
-		// 5. Bounce ONLY this device's TCP inbound so existing connections immediately take the new proxy IP
+		// 6. Bounce ONLY this device's TCP inbound & flush its DNS cache so existing connections switch immediately
 		if oldDev != nil && oldDev.Mode == "proxy" && oldDev.NodeID != dev.NodeID {
 			s.apiBounceDeviceInboundLocked(dev.Slot)
 		}
@@ -796,10 +769,22 @@ func (s *AppState) HotSwitchDeviceLocked(dev DeviceRule, oldDev *DeviceRule) err
 				return err
 			}
 		}
-		_ = s.apiSetRuleLocked(ruleTag, inTCP, "block")
-		_ = s.apiSetRuleLocked(ruleDNSTag, inDNS, "block")
+		_ = s.apiSetRuleLocked(ruleTag, inTags, "block")
 		s.apiRemoveDeviceInboundsLocked(dev.Slot)
-		logApp("Chặn Internet thiết bị %s", dev.MAC)
+		logApp("Ngắt mạng thiết bị %s", dev.MAC)
+
+	case "default":
+		if s.cfg.DefaultMode == "proxy" && s.cfg.DefaultNodeID != "" && s.dnsMgr != nil {
+			_ = s.dnsMgr.EnsureSlot(0)
+		}
+		if fwChanged {
+			if err := s.applyFirewallLocked(); err != nil {
+				return err
+			}
+		}
+		_ = s.apiSetRuleLocked(ruleTag, inTags, "")
+		s.apiRemoveDeviceInboundsLocked(dev.Slot)
+		logApp("Đặt thiết bị %s theo mạng mặc định (thiết bị mới)", dev.MAC)
 
 	default: // direct
 		if fwChanged {
@@ -807,10 +792,9 @@ func (s *AppState) HotSwitchDeviceLocked(dev DeviceRule, oldDev *DeviceRule) err
 				return err
 			}
 		}
-		_ = s.apiSetRuleLocked(ruleTag, inTCP, "")
-		_ = s.apiSetRuleLocked(ruleDNSTag, inDNS, "")
+		_ = s.apiSetRuleLocked(ruleTag, inTags, "")
 		s.apiRemoveDeviceInboundsLocked(dev.Slot)
-		logApp("Đặt thiết bị %s về mạng gốc (Direct)", dev.MAC)
+		logApp("Đặt thiết bị %s về mạng gốc (Trực tiếp)", dev.MAC)
 	}
 
 	// 6. Garbage-collect old node outbound ONLY if no other device uses it
@@ -990,12 +974,16 @@ func (s *AppState) CheckNode(node ProxyNode) ProxyNode {
 
 // Pure-Go minimal SOCKS5 client (RFC 1928, no external dependency!)
 func dialSocks5(ctx context.Context, proxyAddr, targetAddr string) (net.Conn, error) {
-	d := net.Dialer{Timeout: 6 * time.Second}
+	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
 		return nil, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+	dl := time.Now().Add(6 * time.Second)
+	if ctxDl, ok := ctx.Deadline(); ok && ctxDl.Before(dl) {
+		dl = ctxDl
+	}
+	_ = conn.SetDeadline(dl)
 
 	// Greeting: VER=5, NMETHODS=1, METHOD=0 (no auth)
 	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {

@@ -46,13 +46,17 @@ func (s *AppState) discoverLiveDevicesLocked() []LiveDevice {
 		if mac == "" {
 			continue
 		}
+		mode := d.Mode
+		if mode == "" {
+			mode = "default"
+		}
 		byMAC[mac] = &LiveDevice{
 			MAC:          mac,
 			IP:           d.LastIP,
 			Hostname:     d.Name,
 			Online:       false,
 			Slot:         d.Slot,
-			Mode:         d.Mode,
+			Mode:         mode,
 			NodeID:       d.NodeID,
 			NodeName:     nodeNames[d.NodeID],
 			KillSwitch:   d.KillSwitch,
@@ -80,7 +84,7 @@ func (s *AppState) discoverLiveDevicesLocked() []LiveDevice {
 			if !ok {
 				ld = &LiveDevice{
 					MAC:        mac,
-					Mode:       "direct",
+					Mode:       "default",
 					KillSwitch: true,
 				}
 				byMAC[mac] = ld
@@ -117,7 +121,7 @@ func (s *AppState) discoverLiveDevicesLocked() []LiveDevice {
 			if !ok {
 				ld = &LiveDevice{
 					MAC:        mac,
-					Mode:       "direct",
+					Mode:       "default",
 					KillSwitch: true,
 				}
 				byMAC[mac] = ld
@@ -142,8 +146,8 @@ func (s *AppState) discoverLiveDevicesLocked() []LiveDevice {
 		if result[i].Online != result[j].Online {
 			return result[i].Online
 		}
-		if (result[i].Mode != "direct") != (result[j].Mode != "direct") {
-			return result[i].Mode != "direct"
+		if (result[i].Mode == "proxy") != (result[j].Mode == "proxy") {
+			return result[i].Mode == "proxy"
 		}
 		return result[i].IP < result[j].IP
 	})
