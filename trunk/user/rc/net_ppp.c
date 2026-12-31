@@ -337,13 +337,16 @@ launch_wan_pppd(int unit, int wan_proto)
 				fprintf(fp, "tx_only ");
 			fprintf(fp, "demand\n");
 		}
+		/* Fast LCP termination so reboot sends PADT cleanly before SIGKILL */
+		fprintf(fp, "lcp-max-terminate %d\n", 1);
+		fprintf(fp, "lcp-restart %d\n", 1);
 	}
 
 	if (wan_proto != IPV4_WAN_PROTO_L2TP)
 		fprintf(fp, "persist\n");
 
 	fprintf(fp, "maxfail %d\n", 0);		// pppd re-call count (0=infinite)
-	fprintf(fp, "holdoff %d\n", 10);	// pppd re-call time(10s)
+	fprintf(fp, "holdoff %d\n", (wan_proto == IPV4_WAN_PROTO_PPPOE) ? 3 : 10);	// fast redial for PPPoE
 
 	fprintf(fp, "ipcp-accept-remote ipcp-accept-local\n");
 	fprintf(fp, "noipdefault\n");
@@ -392,9 +395,15 @@ launch_wan_pppd(int unit, int wan_proto)
 	}
 
 	if (get_wan_unit_value_int(unit, "ppp_lcp") > 0) {
-		/* echo failures (6*20s) */
-		fprintf(fp, "lcp-echo-interval %d\n", 20);
-		fprintf(fp, "lcp-echo-failure %d\n", 6);
+		if (wan_proto == IPV4_WAN_PROTO_PPPOE) {
+			/* echo failures (5*10s) for faster stale-link detection */
+			fprintf(fp, "lcp-echo-interval %d\n", 10);
+			fprintf(fp, "lcp-echo-failure %d\n", 5);
+		} else {
+			/* echo failures (6*20s) */
+			fprintf(fp, "lcp-echo-interval %d\n", 20);
+			fprintf(fp, "lcp-echo-failure %d\n", 6);
+		}
 	}
 	if (get_wan_unit_value_int(unit, "ppp_alcp") > 0)
 		fprintf(fp, "lcp-echo-adaptive\n");
@@ -527,6 +536,33 @@ ipup_main(int argc, char **argv)
 	wan_up(ppp_ifname, unit, 0);
 
 	set_vpn_balancing(ppp_ifname, 0);
+
+	/* Persist PPPoE session ID & BRAS MAC so power-cycle boot can send PADT to clear stale ISP session */
+	if (get_wan_proto(unit) == IPV4_WAN_PROTO_PPPOE) {
+		char *sess_id = getenv("PPPOE_SESSION");
+		char *mac_rem = getenv("MACREMOTE");
+		if (sess_id && *sess_id && mac_rem && strlen(mac_rem) == 17) {
+			char new_sess[64], old_sess[64];
+			FILE *sfp;
+			int changed = 1;
+			snprintf(new_sess, sizeof(new_sess), "%s:%s\n", sess_id, mac_rem);
+			old_sess[0] = 0;
+			sfp = fopen("/etc/storage/pppoe_last_sess", "r");
+			if (sfp) {
+				if (fgets(old_sess, sizeof(old_sess), sfp) && strcmp(old_sess, new_sess) == 0)
+					changed = 0;
+				fclose(sfp);
+			}
+			if (changed) {
+				sfp = fopen("/etc/storage/pppoe_last_sess", "w");
+				if (sfp) {
+					fputs(new_sess, sfp);
+					fclose(sfp);
+					system("(sleep 15; /sbin/mtd_storage.sh save >/dev/null 2>&1) &");
+				}
+			}
+		}
+	}
 
 	logmessage(get_wan_unit_value(unit, "proto_t"), "Connected");
 

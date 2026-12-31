@@ -28,6 +28,16 @@ static char const RCSID[] =
 #include <sys/time.h>
 #endif
 #include <time.h>
+#include <sys/sysinfo.h>
+
+static long
+get_monotonic_sec(void)
+{
+    struct sysinfo si;
+    if (sysinfo(&si) == 0)
+	return si.uptime;
+    return (long) time(NULL);
+}
 
 #ifdef HAVE_SYS_UIO_H
 #include <sys/uio.h>
@@ -387,8 +397,8 @@ waitForPADO(PPPoEConnection *conn, int timeout)
     fd_set readable;
     int r;
     struct timeval tv;
-    struct timeval expire_at;
-    struct timeval now;
+    long expire_at;
+    long now_sec;
 
     PPPoEPacket packet;
     int len;
@@ -399,34 +409,21 @@ waitForPADO(PPPoEConnection *conn, int timeout)
     conn->seenMaxPayload = 0;
 #endif
 
-    if (gettimeofday(&expire_at, NULL) < 0) {
-	fatalSys("gettimeofday (waitForPADO)");
-    }
-    expire_at.tv_sec += timeout;
+    if (timeout < 1) timeout = 1;
+    expire_at = get_monotonic_sec() + timeout;
 
     do {
 #ifdef PLUGIN
 	if (got_sigterm || got_sighup) return;
 #endif
 	if (BPF_BUFFER_IS_EMPTY) {
-	    if (gettimeofday(&now, NULL) < 0) {
-		fatalSys("gettimeofday (waitForPADO)");
-	    }
-	    tv.tv_sec = expire_at.tv_sec - now.tv_sec;
-	    tv.tv_usec = expire_at.tv_usec - now.tv_usec;
-	    if (tv.tv_usec < 0) {
-		tv.tv_usec += 1000000;
-		if (tv.tv_sec) {
-		    tv.tv_sec--;
-		} else {
-		    /* Timed out */
-		    return;
-		}
-	    }
-	    if (tv.tv_sec <= 0 && tv.tv_usec <= 0) {
+	    now_sec = get_monotonic_sec();
+	    if (now_sec >= expire_at) {
 		/* Timed out */
 		return;
 	    }
+	    tv.tv_sec = expire_at - now_sec;
+	    tv.tv_usec = 0;
 
 	    FD_ZERO(&readable);
 	    FD_SET(conn->discoverySocket, &readable);
@@ -637,40 +634,27 @@ waitForPADS(PPPoEConnection *conn, int timeout)
     fd_set readable;
     int r;
     struct timeval tv;
-    struct timeval expire_at;
-    struct timeval now;
+    long expire_at;
+    long now_sec;
 
     PPPoEPacket packet;
     int len;
 
-    if (gettimeofday(&expire_at, NULL) < 0) {
-	fatalSys("gettimeofday (waitForPADS)");
-    }
-    expire_at.tv_sec += timeout;
+    if (timeout < 1) timeout = 1;
+    expire_at = get_monotonic_sec() + timeout;
 
     do {
 #ifdef PLUGIN
 	if (got_sigterm || got_sighup) return;
 #endif
 	if (BPF_BUFFER_IS_EMPTY) {
-	    if (gettimeofday(&now, NULL) < 0) {
-		fatalSys("gettimeofday (waitForPADS)");
-	    }
-	    tv.tv_sec = expire_at.tv_sec - now.tv_sec;
-	    tv.tv_usec = expire_at.tv_usec - now.tv_usec;
-	    if (tv.tv_usec < 0) {
-		tv.tv_usec += 1000000;
-		if (tv.tv_sec) {
-		    tv.tv_sec--;
-		} else {
-		    /* Timed out */
-		    return;
-		}
-	    }
-	    if (tv.tv_sec <= 0 && tv.tv_usec <= 0) {
+	    now_sec = get_monotonic_sec();
+	    if (now_sec >= expire_at) {
 		/* Timed out */
 		return;
 	    }
+	    tv.tv_sec = expire_at - now_sec;
+	    tv.tv_usec = 0;
 
 	    FD_ZERO(&readable);
 	    FD_SET(conn->discoverySocket, &readable);
@@ -798,6 +782,7 @@ discovery(PPPoEConnection *conn)
 	   probe to 15 seconds. */
 	if (!conn->printACNames) {
 	    timeout *= 2;
+	    if (timeout > 5) timeout = 5;
 	}
 	if (conn->printACNames && conn->numPADOs) {
 	    break;
@@ -836,6 +821,7 @@ discovery(PPPoEConnection *conn)
 	conn->discoveryState = STATE_SENT_PADR;
 	waitForPADS(conn, timeout);
 	timeout *= 2;
+	if (timeout > 5) timeout = 5;
     } while (conn->discoveryState == STATE_SENT_PADR);
 
 #ifdef PLUGIN

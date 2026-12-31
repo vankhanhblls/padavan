@@ -157,6 +157,9 @@ jobs:
 
           OUT_TRX="${images_dir}/${TARGET}_VanKhanh_VI.trx"
           cp -f "$TRX_FILE" "$OUT_TRX"
+          if [ -f romfs/etc_ro/vk_build_info ]; then
+            cp -f romfs/etc_ro/vk_build_info "${images_dir}/vk_build_info.txt"
+          fi
           cd "${images_dir}"
           md5sum "${TARGET}_VanKhanh_VI.trx" | tee md5sum.txt
           MD5_HASH=$(awk '{print $1}' md5sum.txt)
@@ -173,4 +176,142 @@ jobs:
           path: |
             ${{ env.images_dir }}/${{ matrix.target }}_VanKhanh_VI.trx
             ${{ env.images_dir }}/md5sum.txt
+            ${{ env.images_dir }}/vk_build_info.txt
           retention-days: 30
+
+  release:
+    name: Publish OTA Release & Manifest
+    needs: [prepare, build]
+    if: always() && github.event_name != 'pull_request' && needs.prepare.result == 'success'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Download all built firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_artifacts
+          pattern: Padavan_*_VanKhanh_VI
+
+      - name: Generate manifest.json and publish latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p release_out
+          # Fetch existing manifest.json from latest release so partial manual builds keep other targets
+          if gh release view latest >/dev/null 2>&1; then
+            gh release download latest -p manifest.json -O release_out/prev_manifest.json || true
+          fi
+
+          python3 - <<'PY'
+          import glob, hashlib, json, os, shutil, subprocess, time
+
+          repo = os.environ["GITHUB_REPO"]
+          short_sha = subprocess.check_output(["git", "rev-parse", "--short=7", "HEAD"], text=True).strip()
+          changelog = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
+          now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+          now_epoch = int(time.time())
+
+          # Parse default version from trunk/versions.inc
+          rootfs_ver, builds_ver = "3.9", "099"
+          with open("trunk/versions.inc") as f:
+              for line in f:
+                  if line.startswith("FIRMWARE_ROOTFS_VER="):
+                      rootfs_ver = line.split("=", 1)[1].strip()
+                  elif line.startswith("FIRMWARE_BUILDS_VER="):
+                      builds_ver = line.split("=", 1)[1].strip()
+          default_ver = f"3.4.{rootfs_ver}-{builds_ver}"
+
+          targets = {}
+          prev_path = "release_out/prev_manifest.json"
+          if os.path.isfile(prev_path):
+              try:
+                  with open(prev_path) as f:
+                      prev = json.load(f)
+                  if isinstance(prev.get("targets"), dict):
+                      targets.update(prev["targets"])
+              except Exception as e:
+                  print("Warning: could not load previous manifest:", e)
+
+          trx_files = sorted(glob.glob("release_artifacts/*/*_VanKhanh_VI.trx"))
+          if not trx_files:
+              raise SystemExit("ERROR: No .trx firmware files built!")
+
+          for trx_path in trx_files:
+              fname = os.path.basename(trx_path)
+              target = fname[:-len("_VanKhanh_VI.trx")]
+              dst = os.path.join("release_out", fname)
+              shutil.copy2(trx_path, dst)
+
+              binfo = {}
+              binfo_path = os.path.join(os.path.dirname(trx_path), "vk_build_info.txt")
+              if os.path.isfile(binfo_path):
+                  with open(binfo_path) as bf:
+                      for line in bf:
+                          if "=" in line:
+                              k, v = line.strip().split("=", 1)
+                              binfo[k.strip()] = v.strip()
+
+              h_md5 = hashlib.md5()
+              h_sha = hashlib.sha256()
+              size = 0
+              with open(dst, "rb") as fp:
+                  while True:
+                      chunk = fp.read(65536)
+                      if not chunk:
+                          break
+                      size += len(chunk)
+                      h_md5.update(chunk)
+                      h_sha.update(chunk)
+
+              targets[target] = {
+                  "file": fname,
+                  "size": size,
+                  "md5": h_md5.hexdigest(),
+                  "sha256": h_sha.hexdigest(),
+                  "url": f"https://github.com/{repo}/releases/download/latest/{fname}",
+                  "version": binfo.get("version", default_ver),
+                  "commit": binfo.get("commit", short_sha),
+                  "build_time": binfo.get("build_time", now_iso),
+                  "build_epoch": int(binfo.get("build_epoch", now_epoch)),
+                  "changelog": changelog,
+              }
+              print(f"Prepared {target}: {fname} ({size} bytes, md5={h_md5.hexdigest()})")
+
+          manifest = {
+              "repo": repo,
+              "tag": "latest",
+              "version": default_ver,
+              "commit": short_sha,
+              "build_time": now_iso,
+              "build_epoch": now_epoch,
+              "changelog": changelog,
+              "targets": targets,
+          }
+          with open("release_out/manifest.json", "w") as f:
+              json.dump(manifest, f, indent=2, ensure_ascii=False)
+          print(f"Wrote release_out/manifest.json with {len(targets)} targets")
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "$GITHUB_SHA"
+          git push -f origin refs/tags/latest
+
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
+          NOTES=$(printf "Bản build tự động Padavan Van Khanh VI\n- Commit: \`%s\`\n- Thời gian: %s\n- Thay đổi: %s\n- Hỗ trợ cập nhật Online trực tiếp từ cài đặt Router (tự động dùng VPN Proxy dự phòng nếu WAN không có mạng)." "$SHORT_SHA" "$BUILD_DATE" "$COMMIT_MSG")
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest release_out/*.trx release_out/manifest.json --clobber
+            gh release edit latest --title "Padavan Van Khanh VI (${SHORT_SHA})" --notes "$NOTES"
+          else
+            gh release create latest release_out/*.trx release_out/manifest.json \
+              --title "Padavan Van Khanh VI (${SHORT_SHA})" \
+              --notes "$NOTES"
+          fi

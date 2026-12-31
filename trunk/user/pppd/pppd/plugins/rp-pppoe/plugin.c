@@ -59,6 +59,7 @@ static char const RCSID[] =
 #endif
 
 #define _PATH_ETHOPT         _ROOT_PATH "/ppp/options."
+#define PPPOE_LAST_SESS_FILE "/etc/storage/pppoe_last_sess"
 
 char pppd_version[] = VERSION;
 
@@ -104,8 +105,12 @@ close_conn(int send_padt)
 	close(conn->sessionSocket);
 	conn->sessionSocket = -1;
     }
-    if (send_padt) {
-	/* Send PADT to reset the session unresponsive at buggy nas */
+    if (send_padt && conn->session) {
+	/* Send PADT twice to ensure ISP BRAS tears down the session cleanly */
+	UINT16_t saved_sess = conn->session;
+	sendPADT(conn, NULL);
+	usleep(50000);
+	conn->session = saved_sess;
 	sendPADT(conn, NULL);
     }
     if (!existingSession && conn->discoverySocket != -1) {
@@ -225,6 +230,30 @@ PPPOEConnectDevice(void)
     } else {
         conn->discoverySocket =
             openInterface(conn->ifName, Eth_PPPOE_Discovery, conn->myEth, NULL);
+        /* Clear any stale ISP BRAS session left open after power cut or unclean reboot */
+        {
+            FILE *sfp = fopen(PPPOE_LAST_SESS_FILE, "r");
+            if (sfp) {
+                unsigned int old_sid = 0, mac[ETH_ALEN];
+                if (fscanf(sfp, "%u:%x:%x:%x:%x:%x:%x",
+                           &old_sid, &mac[0], &mac[1], &mac[2],
+                           &mac[3], &mac[4], &mac[5]) == 7 &&
+                    old_sid > 0 && old_sid < 0xFFFF) {
+                    int i;
+                    for (i = 0; i < ETH_ALEN; i++)
+                        conn->peerEth[i] = (unsigned char) mac[i];
+                    conn->session = htons((UINT16_t) old_sid);
+                    sendPADT(conn, "RP-PPPoE: Clear stale session");
+                    usleep(50000);
+                    conn->session = htons((UINT16_t) old_sid);
+                    sendPADT(conn, "RP-PPPoE: Clear stale session");
+                    conn->session = 0;
+                    memset(conn->peerEth, 0, ETH_ALEN);
+                    usleep(150000);
+                }
+                fclose(sfp);
+            }
+        }
         discovery(conn);
 	if (conn->discoveryState != STATE_SESSION) {
 	    error("Unable to complete PPPoE Discovery");
@@ -261,6 +290,11 @@ PPPOEConnectDevice(void)
 	 conn->ifName);
 
     script_setenv("MACREMOTE", remote_number, 0);
+    {
+	char sess_buf[16];
+	snprintf(sess_buf, sizeof(sess_buf), "%u", (unsigned int) ppp_session_number);
+	script_setenv("PPPOE_SESSION", sess_buf, 0);
+    }
 
     if (connect(conn->sessionSocket, (struct sockaddr *) &sp,
 		sizeof(struct sockaddr_pppox)) < 0) {

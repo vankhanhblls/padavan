@@ -195,10 +195,10 @@ extern void dropPrivs(void);
 #define STATE_TERMINATED    4
 
 /* How many PADI/PADS attempts? */
-#define MAX_PADI_ATTEMPTS 3
+#define MAX_PADI_ATTEMPTS 4
 
 /* Initial timeout for PADO/PADS */
-#define PADI_TIMEOUT 5
+#define PADI_TIMEOUT 2
 
 /* States for scanning PPP frames */
 #define STATE_WAITFOR_FRAME_ADDR 0

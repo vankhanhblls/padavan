@@ -84,6 +84,13 @@ type APIRequest struct {
 	MeshSyncWiFi    *bool  `json:"mesh_sync_wifi"`
 	PeerIP          string `json:"peer_ip"`
 	PeerMAC         string `json:"peer_mac"`
+
+	// OTA Firmware Update
+	OTAMode             string `json:"ota_mode"`
+	OTACheckInterval    int    `json:"ota_check_interval"`
+	OTAAutoHour         *int   `json:"ota_auto_hour"`
+	OTAUseProxyFallback *bool  `json:"ota_use_proxy_fallback"`
+	OTAForce            bool   `json:"ota_force"`
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
@@ -334,6 +341,9 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 
 		appState.mu.Lock()
+		if newCfg.OTA.Mode != "auto" && newCfg.OTA.Mode != "manual" {
+			newCfg.OTA = appState.cfg.OTA
+		}
 		appState.cfg = newCfg
 		for i := range appState.cfg.Devices {
 			if appState.cfg.Devices[i].Mode == "proxy" && appState.cfg.Devices[i].Slot <= 0 {
@@ -840,6 +850,57 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		_ = resp.Body.Close()
 		writeJSON(w, map[string]interface{}{"ok": true})
 
+	case "ota_status":
+		appState.mu.Lock()
+		otaCfg := appState.cfg.OTA
+		appState.mu.Unlock()
+		writeJSON(w, map[string]interface{}{
+			"ok":     true,
+			"config": otaCfg,
+			"status": otaMgr.GetStatus(),
+		})
+
+	case "ota_check":
+		st := otaMgr.CheckForUpdate()
+		appState.mu.Lock()
+		otaCfg := appState.cfg.OTA
+		appState.mu.Unlock()
+		writeJSON(w, map[string]interface{}{
+			"ok":     st.State != "error",
+			"error":  st.Error,
+			"config": otaCfg,
+			"status": st,
+		})
+
+	case "ota_save":
+		appState.mu.Lock()
+		if req.OTAMode == "auto" || req.OTAMode == "manual" {
+			appState.cfg.OTA.Mode = req.OTAMode
+		}
+		if req.OTACheckInterval >= 1 && req.OTACheckInterval <= 168 {
+			appState.cfg.OTA.CheckInterval = req.OTACheckInterval
+		}
+		if req.OTAAutoHour != nil && *req.OTAAutoHour >= -1 && *req.OTAAutoHour <= 23 {
+			appState.cfg.OTA.AutoHour = *req.OTAAutoHour
+		}
+		if req.OTAUseProxyFallback != nil {
+			appState.cfg.OTA.UseProxyFallback = *req.OTAUseProxyFallback
+		}
+		otaCfg := appState.cfg.OTA
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		saveStorageAsync()
+		logApp("Lưu cấu hình cập nhật Online: mode=%s, interval=%dh, hour=%d, proxy_fallback=%v",
+			otaCfg.Mode, otaCfg.CheckInterval, otaCfg.AutoHour, otaCfg.UseProxyFallback)
+		writeJSON(w, map[string]interface{}{"ok": true, "config": otaCfg})
+
+	case "ota_upgrade":
+		if err := otaMgr.StartUpgrade(req.OTAForce); err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "status": otaMgr.GetStatus()})
+
 	default:
 		writeJSON(w, map[string]interface{}{"ok": false, "error": "Action không hợp lệ: " + req.Action})
 	}
@@ -1019,6 +1080,7 @@ func main() {
 		appState.mu.Unlock()
 		startMeshServerAndLoops()
 		startAutoTimeSyncLoop()
+		startAutoOTALoop()
 
 		// Background Xray health watchdog (check readiness OUTSIDE mutex to avoid blocking API/UI)
 		go func() {

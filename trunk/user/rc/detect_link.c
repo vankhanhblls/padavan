@@ -122,8 +122,13 @@ dl_handle_link_wan(void)
 				/* link missing some time (> 10s) */
 				if ((dl_counter_total - dl_counter_wan_down) > 5)
 					dl_counter_dhcpc_renew = (dl_counter_total + 2); // 4s after link up
+				else if (get_wan_proto(0) == IPV4_WAN_PROTO_PPPOE && !has_wan_ip4(1))
+					dl_counter_dhcpc_renew = (dl_counter_total + 1); // 2s after link up for PPPoE
 				
 				dl_counter_modem_check = (dl_counter_total + 10); // 20s after link up
+			} else if (dl_counter_total > 1 && get_wan_proto(0) == IPV4_WAN_PROTO_PPPOE && !has_wan_ip4(1)) {
+				/* early boot WAN PHY link up: kick PPPoE dial promptly */
+				dl_counter_dhcpc_renew = (dl_counter_total + 1); // 2s after link up
 			}
 		} else {
 			dl_counter_wan_down = dl_counter_total;

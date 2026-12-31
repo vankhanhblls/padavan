@@ -77,6 +77,14 @@ romfs.post::
 	[ -d $(IMAGEDIR) ] || mkdir -p $(IMAGEDIR)
 	rm -f $(RAMDISK)
 	rm -f $(KERNELZ).*
+	@VK_TGT="$$(cat $(ROOTDIR)/.vk_build_target 2>/dev/null || echo $(CONFIG_FIRMWARE_PRODUCT_ID))"; \
+	VK_REV="$(FIRMWARE_BUILDS_REV)"; \
+	if [ -z "$$VK_REV" ]; then VK_REV="$$(git -C $(ROOTDIR) rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"; fi; \
+	VK_VER="$$(printf '%s.%s-%s' '$(FIRMWARE_KERNEL_VER)' '$(FIRMWARE_ROOTFS_VER)' '$(FIRMWARE_BUILDS_VER)' | tr -d '"')"; \
+	mkdir -p $(ROMFSDIR)/etc_ro; \
+	printf "target=%s\nproductid=%s\nversion=%s\ncommit=%s\nbuild_time=%s\nbuild_epoch=%s\n" \
+		"$$VK_TGT" "$(CONFIG_FIRMWARE_PRODUCT_ID)" "$$VK_VER" \
+		"$$VK_REV" "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$(date -u +%s)" > $(ROMFSDIR)/etc_ro/vk_build_info
 ifeq ($(CONFIG_RT2880_ROOTFS_IN_FLASH),y)
 	$(ROOTDIR)/tools/mksquashfs_xz/mksquashfs $(ROMFSDIR) $(RAMDISK) -all-root -no-exports -noappend -nopad -noI -no-xattrs
 ifneq ($(CONFIG_WITHOUT_KERNEL),y)

@@ -958,6 +958,19 @@ start_wan(void)
 			
 			set_wan_unit_value_int(unit, "pppoe_demand", i_demand);
 			
+			/* Wait briefly for WAN PHY link-up at boot before sending first PPPoE PADT/PADI */
+			if (i_pppoe && !is_man_wisp(wan_ifname)) {
+				int w, waited = 0;
+				for (w = 0; w < 16; w++) {
+					if (get_wan_ether_link_direct(0) > 0)
+						break;
+					waited = 1;
+					usleep(250000);
+				}
+				if (waited && get_wan_ether_link_direct(0) > 0)
+					usleep(300000);
+			}
+
 			/* launch ppp client daemon */
 			launch_wan_pppd(unit, wan_proto);
 			
@@ -1618,13 +1631,25 @@ notify_on_wan_ether_link_restored(void)
 	int unit = 0;
 	int wan_proto = get_wan_proto(unit);
 
-	if (wan_proto == IPV4_WAN_PROTO_IPOE_STATIC || nvram_match("x_DHCPClient", "0"))
-		return;
-
 	if (is_usbnet_interface(get_wan_unit_value(unit, "ifname_t")))
 		return;
 
 	if (get_wan_wisp_active(NULL))
+		return;
+
+	if (wan_proto == IPV4_WAN_PROTO_PPPOE && !get_usb_modem_wan(unit)) {
+		if (!has_wan_ip4(1)) {
+			if (pids("pppd")) {
+				logmessage(LOGNAME, "WAN link restored, kick PPPoE dial...");
+				doSystem("killall -SIGHUP pppd");
+			} else {
+				logmessage(LOGNAME, "WAN link restored, restart PPPoE...");
+				notify_rc("auto_wan_reconnect");
+			}
+		}
+	}
+
+	if (wan_proto == IPV4_WAN_PROTO_IPOE_STATIC || nvram_match("x_DHCPClient", "0"))
 		return;
 
 	if (renew_udhcpc_wan(unit) == 0) {
@@ -2078,9 +2103,10 @@ udhcpc_deconfig(char *wan_ifname, int is_zcip)
 	udhcpc_state = "deconfig";
 
 	if (is_man && (wan_proto == IPV4_WAN_PROTO_PPTP ||
-	               wan_proto == IPV4_WAN_PROTO_L2TP))
+	               wan_proto == IPV4_WAN_PROTO_L2TP ||
+	               (wan_proto == IPV4_WAN_PROTO_PPPOE && !is_valid_ipv4(nvram_safe_get("wanx_ipaddr")))))
 	{
-		/* fix hang-up issue */
+		/* fix hang-up issue & avoid disturbing PPPoE WAN iface on DHCP MAN deconfig */
 //		logmessage(log_prefix, "skipping resetting IP address to 0.0.0.0");
 		;
 	}

@@ -144,6 +144,13 @@ type MeshPeer struct {
 	Clients     []MeshClientInfo `json:"clients,omitempty"`
 }
 
+type OTAConfig struct {
+	Mode             string `json:"mode"`               // "manual" or "auto"
+	CheckInterval    int    `json:"check_interval"`     // hours: 1, 6, 12, 24
+	AutoHour         int    `json:"auto_hour"`          // -1 = immediate, 0..23 = preferred hour
+	UseProxyFallback bool   `json:"use_proxy_fallback"` // fallback to VPN proxy when WAN has no internet
+}
+
 type Config struct {
 	Enabled           bool           `json:"enabled"`
 	GlobalAPIsolation bool           `json:"global_ap_isolation"`
@@ -154,6 +161,7 @@ type Config struct {
 	Subscriptions     []Subscription `json:"subscriptions"`
 	Devices           []DeviceRule   `json:"devices"`
 	Mesh              MeshConfig     `json:"mesh"`
+	OTA               OTAConfig      `json:"ota"`
 }
 
 type AppState struct {
@@ -190,6 +198,12 @@ func defaultConfig() Config {
 			MasterIP:    "192.168.2.1",
 			RoamingRSSI: -78,
 			SyncWiFi:    true,
+		},
+		OTA: OTAConfig{
+			Mode:             "manual",
+			CheckInterval:    6,
+			AutoHour:         -1,
+			UseProxyFallback: true,
 		},
 	}
 }
@@ -234,6 +248,15 @@ func loadConfig() Config {
 	}
 	if cfg.Mesh.RoamingRSSI == 0 {
 		cfg.Mesh.RoamingRSSI = -78
+	}
+	if cfg.OTA.Mode != "auto" && cfg.OTA.Mode != "manual" {
+		cfg.OTA = defaultConfig().OTA
+	}
+	if cfg.OTA.CheckInterval < 1 || cfg.OTA.CheckInterval > 168 {
+		cfg.OTA.CheckInterval = 6
+	}
+	if cfg.OTA.AutoHour < -1 || cfg.OTA.AutoHour > 23 {
+		cfg.OTA.AutoHour = -1
 	}
 	return cfg
 }
