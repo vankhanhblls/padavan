@@ -149,6 +149,24 @@ func buildOutboundConfig(node ProxyNode, tag string) map[string]interface{} {
 		out["protocol"] = "blackhole"
 	}
 
+	// Enable TCP KeepAlive + TCP_NODELAY on every real proxy outbound so mobile Wi-Fi clients
+	// never experience sudden stalls after short idle periods on upstream NAT/VPN links.
+	if out["protocol"] != "blackhole" {
+		ss, ok := out["streamSettings"].(map[string]interface{})
+		if !ok || ss == nil {
+			ss = map[string]interface{}{}
+			out["streamSettings"] = ss
+		}
+		sockopt, _ := ss["sockopt"].(map[string]interface{})
+		if sockopt == nil {
+			sockopt = map[string]interface{}{}
+		}
+		sockopt["tcpNoDelay"] = true
+		sockopt["tcpKeepAliveIdle"] = 30
+		sockopt["tcpKeepAliveInterval"] = 10
+		ss["sockopt"] = sockopt
+	}
+
 	return out
 }
 
@@ -280,6 +298,13 @@ func buildDeviceInbounds(slot int) []map[string]interface{} {
 				"network":        "tcp",
 				"followRedirect": true,
 			},
+			"streamSettings": map[string]interface{}{
+				"sockopt": map[string]interface{}{
+					"tcpNoDelay":           true,
+					"tcpKeepAliveIdle":     30,
+					"tcpKeepAliveInterval": 10,
+				},
+			},
 		},
 		{
 			"tag":      fmt.Sprintf("socks_dev_%d", slot),
@@ -319,6 +344,13 @@ func buildDefaultInbounds() []map[string]interface{} {
 			"settings": map[string]interface{}{
 				"network":        "tcp",
 				"followRedirect": true,
+			},
+			"streamSettings": map[string]interface{}{
+				"sockopt": map[string]interface{}{
+					"tcpNoDelay":           true,
+					"tcpKeepAliveIdle":     30,
+					"tcpKeepAliveInterval": 10,
+				},
 			},
 		},
 		{
@@ -468,11 +500,11 @@ func (s *AppState) buildFullXrayConfigLocked() map[string]interface{} {
 		"policy": map[string]interface{}{
 			"levels": map[string]interface{}{
 				"0": map[string]interface{}{
-					"handshake":    10,
-					"connIdle":     300,
-					"uplinkOnly":   5,
-					"downlinkOnly": 10,
-					"bufferSize":   16,
+					"handshake":    8,
+					"connIdle":     180,
+					"uplinkOnly":   3,
+					"downlinkOnly": 5,
+					"bufferSize":   32,
 				},
 			},
 			"system": map[string]interface{}{
@@ -521,7 +553,7 @@ func (s *AppState) startXrayLocked() error {
 	time.Sleep(200 * time.Millisecond)
 
 	cmd := exec.Command(XrayBin, "run", "-c", XrayConfig)
-	cmd.Env = append(os.Environ(), "GOGC=50", "GOMEMLIMIT=180MiB", "GOMAXPROCS=4")
+	cmd.Env = append(os.Environ(), "GOGC=100", "GOMEMLIMIT=150MiB", "GOMAXPROCS=4")
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
@@ -605,6 +637,34 @@ func (s *AppState) apiRemoveOutboundLocked(tag string) {
 		_, _ = runXrayAPI("rmo", "--server="+XrayAPIServer, tag)
 		delete(s.activeOut, tag)
 	}
+}
+
+// HotReloadNodeLocked replaces an edited ProxyNode's outbound in Xray without disturbing
+// devices bound to other nodes, then bounces only the slots using this edited node.
+func (s *AppState) HotReloadNodeLocked(node ProxyNode) error {
+	if !s.cfg.Enabled || !s.isNodeUsedLocked(node.ID) {
+		return nil
+	}
+	if !s.xrayRunning || !xrayAPIReady() {
+		return s.startXrayLocked()
+	}
+	tag := "node_" + node.ID
+	if s.activeOut[tag] {
+		_, _ = runXrayAPI("rmo", "--server="+XrayAPIServer, tag)
+		delete(s.activeOut, tag)
+	}
+	if err := s.apiEnsureOutboundLocked(node); err != nil {
+		return err
+	}
+	if s.cfg.DefaultMode == "proxy" && s.cfg.DefaultNodeID == node.ID {
+		s.apiBounceDefaultInboundLocked()
+	}
+	for _, dev := range s.cfg.Devices {
+		if dev.Mode == "proxy" && dev.NodeID == node.ID && dev.Slot > 0 {
+			s.apiBounceDeviceInboundLocked(dev.Slot)
+		}
+	}
+	return nil
 }
 
 func (s *AppState) apiEnsureDeviceInboundsLocked(slot int) error {

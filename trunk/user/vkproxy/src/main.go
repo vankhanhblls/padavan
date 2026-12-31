@@ -39,9 +39,12 @@ type APIRequest struct {
 	Action          string   `json:"action"`
 	Text            string   `json:"text"`
 	DefaultRawProto string   `json:"default_raw_proto"`
-	NodeID          string   `json:"node_id"`
-	NodeIDs         []string `json:"node_ids"`
-	SubID           string   `json:"sub_id"`
+	NodeID          string     `json:"node_id"`
+	NodeIDs         []string   `json:"node_ids"`
+	Node            *ProxyNode `json:"node,omitempty"`
+	URI             string     `json:"uri,omitempty"`
+	ConfigData      *Config    `json:"config,omitempty"`
+	SubID           string     `json:"sub_id"`
 	SubName         string   `json:"sub_name"`
 	SubURL          string   `json:"sub_url"`
 
@@ -63,12 +66,13 @@ type APIRequest struct {
 	DefaultNodeID     string `json:"default_node_id"`
 
 	// 4G/5G Modem & SMS
-	Port      string `json:"port"`
-	SMSNumber string `json:"sms_number"`
-	SMSText   string `json:"sms_text"`
-	SMSIndex  []int  `json:"sms_indices"`
-	DeleteAll bool   `json:"delete_all"`
-	ATCmd     string `json:"at_cmd"`
+	Port       string `json:"port"`
+	SMSStorage string `json:"sms_storage"`
+	SMSNumber  string `json:"sms_number"`
+	SMSText    string `json:"sms_text"`
+	SMSIndex   []int  `json:"sms_indices"`
+	DeleteAll  bool   `json:"delete_all"`
+	ATCmd      string `json:"at_cmd"`
 
 	// VK-Mesh
 	MeshRole        string `json:"mesh_role"`
@@ -174,6 +178,183 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		appState.mu.Unlock()
 		saveStorageAsync()
 		writeJSON(w, map[string]interface{}{"ok": true})
+
+	case "edit_node":
+		targetID := strings.TrimSpace(req.NodeID)
+		if targetID == "" && req.Node != nil {
+			targetID = strings.TrimSpace(req.Node.ID)
+		}
+		if targetID == "" {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Thiếu ID máy chủ cần sửa"})
+			return
+		}
+
+		appState.mu.Lock()
+		idx := -1
+		for i := range appState.cfg.Nodes {
+			if appState.cfg.Nodes[i].ID == targetID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			appState.mu.Unlock()
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Không tìm thấy máy chủ VPN/Proxy cần sửa"})
+			return
+		}
+
+		existing := appState.cfg.Nodes[idx]
+		var updated ProxyNode
+		if strings.TrimSpace(req.URI) != "" {
+			parsed, err := parseSingleLine(strings.TrimSpace(req.URI), existing.Protocol, existing.SubID)
+			if err != nil {
+				appState.mu.Unlock()
+				writeJSON(w, map[string]interface{}{"ok": false, "error": "Đường dẫn URI không hợp lệ: " + err.Error()})
+				return
+			}
+			updated = parsed
+			if req.Node != nil && strings.TrimSpace(req.Node.Name) != "" {
+				updated.Name = strings.TrimSpace(req.Node.Name)
+			}
+		} else if req.Node != nil {
+			updated = *req.Node
+			updated.Protocol = strings.ToLower(strings.TrimSpace(updated.Protocol))
+			updated.Host = strings.TrimSpace(updated.Host)
+			updated.Name = strings.TrimSpace(updated.Name)
+			if updated.Protocol == "" {
+				updated.Protocol = existing.Protocol
+			}
+			if updated.Host == "" || updated.Port <= 0 || updated.Port > 65535 {
+				appState.mu.Unlock()
+				writeJSON(w, map[string]interface{}{"ok": false, "error": "Địa chỉ máy chủ hoặc cổng không hợp lệ (1..65535)"})
+				return
+			}
+			if updated.Name == "" {
+				updated.Name = fmt.Sprintf("%s %s:%d", strings.ToUpper(updated.Protocol), updated.Host, updated.Port)
+			}
+		} else {
+			appState.mu.Unlock()
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Thiếu dữ liệu cập nhật máy chủ"})
+			return
+		}
+
+		// Preserve original ID & SubID so bound devices remain attached seamlessly
+		updated.ID = existing.ID
+		updated.SubID = existing.SubID
+		updated.RawURI = BuildNodeURI(updated)
+		updated.Status = "untested"
+		updated.LatencyMs = 0
+		updated.ExitIP = ""
+		updated.Country = ""
+		updated.ISP = ""
+		updated.CheckErr = ""
+		updated.CheckedAt = ""
+
+		appState.cfg.Nodes[idx] = updated
+		if err := appState.HotReloadNodeLocked(updated); err != nil {
+			appState.cfg.Nodes[idx] = existing
+			appState.mu.Unlock()
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "Cập nhật Xray lỗi: " + err.Error()})
+			return
+		}
+		_ = saveConfig(appState.cfg)
+		appState.mu.Unlock()
+		saveStorageAsync()
+		logApp("Đã sửa máy chủ VPN/Proxy [%s] (%s %s:%d)", updated.Name, updated.Protocol, updated.Host, updated.Port)
+		writeJSON(w, map[string]interface{}{"ok": true, "node": updated})
+
+	case "export_nodes":
+		appState.mu.Lock()
+		var lines []string
+		for _, n := range appState.cfg.Nodes {
+			u := BuildNodeURI(n)
+			if u != "" {
+				lines = append(lines, u)
+			}
+		}
+		appState.mu.Unlock()
+		writeJSON(w, map[string]interface{}{
+			"ok":    true,
+			"count": len(lines),
+			"text":  strings.Join(lines, "\n"),
+		})
+
+	case "export_config":
+		appState.mu.Lock()
+		cfgCopy := appState.cfg
+		// Ensure every node has a fresh canonical RawURI in exported config
+		nodesCopy := make([]ProxyNode, len(cfgCopy.Nodes))
+		for i, n := range cfgCopy.Nodes {
+			n.RawURI = BuildNodeURI(n)
+			nodesCopy[i] = n
+		}
+		cfgCopy.Nodes = nodesCopy
+		appState.mu.Unlock()
+		writeJSON(w, map[string]interface{}{
+			"ok":          true,
+			"version":     MeshROMVersion,
+			"exported_at": time.Now().Format("2006-01-02 15:04:05"),
+			"config":      cfgCopy,
+		})
+
+	case "import_config":
+		if req.ConfigData == nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "File cấu hình không hợp lệ (thiếu đối tượng config)"})
+			return
+		}
+		newCfg := *req.ConfigData
+		if newCfg.Nodes == nil {
+			newCfg.Nodes = []ProxyNode{}
+		}
+		if newCfg.Subscriptions == nil {
+			newCfg.Subscriptions = []Subscription{}
+		}
+		if newCfg.Devices == nil {
+			newCfg.Devices = []DeviceRule{}
+		}
+		if newCfg.DefaultMode != "direct" && newCfg.DefaultMode != "proxy" && newCfg.DefaultMode != "block" {
+			newCfg.DefaultMode = "direct"
+		}
+		for i := range newCfg.Nodes {
+			if newCfg.Nodes[i].ID == "" {
+				newCfg.Nodes[i].ID = makeNodeID(newCfg.Nodes[i].Protocol, newCfg.Nodes[i].Host, newCfg.Nodes[i].Port, newCfg.Nodes[i].UUID+newCfg.Nodes[i].Password, newCfg.Nodes[i].Path)
+			}
+			if newCfg.Nodes[i].RawURI == "" {
+				newCfg.Nodes[i].RawURI = BuildNodeURI(newCfg.Nodes[i])
+			}
+		}
+		for i := range newCfg.Devices {
+			newCfg.Devices[i].MAC = normalizeMAC(newCfg.Devices[i].MAC)
+			if newCfg.Devices[i].Mode == "" {
+				newCfg.Devices[i].Mode = "default"
+			}
+		}
+		if newCfg.Mesh.Role == "" {
+			newCfg.Mesh = defaultConfig().Mesh
+		}
+
+		appState.mu.Lock()
+		appState.cfg = newCfg
+		_ = saveConfig(appState.cfg)
+		if appState.cfg.Enabled && appState.cfg.Mesh.Role != "node" {
+			appState.dnsMgr.SyncFromConfig(appState.cfg)
+			_ = appState.startXrayLocked()
+		} else {
+			clearAllVKFirewall()
+			appState.activeFWTag = ""
+			appState.dnsMgr.StopAll()
+			_ = exec.Command("killall", "xray").Run()
+			appState.xrayRunning = false
+		}
+		_ = appState.applyFirewallLocked()
+		appState.mu.Unlock()
+		saveStorageAsync()
+		logApp("Đã khôi phục cấu hình VKProxy (%d máy chủ, %d thiết bị)", len(newCfg.Nodes), len(newCfg.Devices))
+		writeJSON(w, map[string]interface{}{
+			"ok":      true,
+			"nodes":   len(newCfg.Nodes),
+			"devices": len(newCfg.Devices),
+		})
 
 	case "clear_dead_nodes":
 		appState.mu.Lock()
@@ -497,11 +678,27 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]interface{}{"ok": true})
 
 	case "sms_delete":
-		if err := deleteSMS(req.Port, req.SMSIndex, req.DeleteAll); err != nil {
+		if err := deleteSMS(req.Port, req.SMSStorage, req.SMSIndex, req.DeleteAll); err != nil {
 			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
 			return
 		}
 		writeJSON(w, map[string]interface{}{"ok": true})
+
+	case "fix_usb":
+		report, err := fixUSBModem()
+		if err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error(), "report": report})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "report": report})
+
+	case "fix_sms":
+		report, port, err := fixSMS(req.Port)
+		if err != nil {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error(), "report": report, "port": port})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "report": report, "port": port})
 
 	case "at_cmd":
 		out, port, err := runCustomAT(req.Port, req.ATCmd)
@@ -807,16 +1004,24 @@ func main() {
 		startMeshServerAndLoops()
 		startAutoTimeSyncLoop()
 
-		// Background Xray health watchdog (auto-recovers if Xray ever dies unexpectedly)
+		// Background Xray health watchdog (check readiness OUTSIDE mutex to avoid blocking API/UI)
 		go func() {
 			for {
 				time.Sleep(15 * time.Second)
 				appState.mu.Lock()
-				if appState.cfg.Enabled && appState.cfg.Mesh.Role != "node" && !xrayAPIReady() {
-					logApp("Phát hiện Xray ngừng hoạt động, đang tự khởi động lại...")
-					_ = appState.startXrayLocked()
-				}
+				needCheck := appState.cfg.Enabled && appState.cfg.Mesh.Role != "node"
 				appState.mu.Unlock()
+				if !needCheck {
+					continue
+				}
+				if !xrayAPIReady() {
+					appState.mu.Lock()
+					if appState.cfg.Enabled && appState.cfg.Mesh.Role != "node" && !xrayAPIReady() {
+						logApp("Phát hiện Xray ngừng hoạt động, đang tự khởi động lại...")
+						_ = appState.startXrayLocked()
+					}
+					appState.mu.Unlock()
+				}
 			}
 		}()
 

@@ -152,6 +152,7 @@ type AppState struct {
 	checkProg          int
 	checkTotal         int
 	activeFWTag        string // "A" or "B" for atomic iptables chain swap
+	lastAPIsoVal       string // cached iwpriv NoForwarding state to avoid redundant Wi-Fi ioctls
 	meshPeers          map[string]*MeshPeer
 	meshLastErr        string
 	meshLinked         bool

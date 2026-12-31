@@ -283,7 +283,7 @@ get_modem_devnum(void)
 
 	/* check modem enabled and ready */
 	if (nvram_get_int("modem_rule") > 0) {
-		if (nvram_get_int("modem_type") == 3) {
+		if (nvram_get_int("modem_type") >= 3) {
 			if (!is_ready_modem_ndis(&modem_devnum))
 				modem_devnum = 0;
 		} else {
@@ -304,14 +304,58 @@ get_modem_ndis_ifname(char ndis_ifname[16], int *devnum_out)
 	if (valid_node >= 0) {
 		sprintf(ndis_ifname, "wwan%d", valid_node);
 		return 1;
-	} else {
-		valid_node = find_modem_node("weth", 0, 0, -1, devnum_out); // first exist node
-		if (valid_node >= 0) {
-			sprintf(ndis_ifname, "weth%d", valid_node);
-			return 1;
-		}
+	}
+	valid_node = find_modem_node("weth", 0, 0, -1, devnum_out); // first exist node
+	if (valid_node >= 0) {
+		sprintf(ndis_ifname, "weth%d", valid_node);
+		return 1;
+	}
+	valid_node = find_modem_node("usb", 0, 0, -1, devnum_out); // RNDIS/ECM usb0 fallback
+	if (valid_node >= 0) {
+		sprintf(ndis_ifname, "usb%d", valid_node);
+		return 1;
 	}
 
+	return 0;
+}
+
+static int
+is_modern_rawip_qmi_card(const char *ndis_ifname)
+{
+	int vid = 0, pid = 0;
+	if (!get_modem_vid_pid(ndis_ifname, &vid, &pid))
+		return 0;
+	/* Dell DW5821e/DW5811e/DW5829e/DW5930e, Foxconn T77W968/T99W175,
+	 * Quectel EC25/EP06/EM12/EM160R/RM500Q/RM520N, Sierra EM74xx/EM75xx/EM91xx,
+	 * Fibocom NL668/FM150/FM160, MeigLink, Telit */
+	if (vid == 0x413c && (pid == 0x81d7 || pid == 0x81e0 || pid == 0x81e4 || pid == 0x81e6 || pid == 0x81b6 || pid == 0x81d6))
+		return 1;
+	if (vid == 0x0489 || vid == 0x2c7c || vid == 0x2cb7 || vid == 0x2dee || vid == 0x1bc7)
+		return 1;
+	if (vid == 0x1199 && (pid >= 0x9070))
+		return 1;
+	return 0;
+}
+
+static int
+set_qmi_raw_ip_sysfs(const char *ndis_ifname, int enable)
+{
+	char path[96];
+	FILE *fp;
+	int mtu = nvram_safe_get_int("modem_mtu", 1500, 1000, 1500);
+
+	snprintf(path, sizeof(path), "/sys/class/net/%s/qmi/raw_ip", ndis_ifname);
+	if (!check_if_file_exist(path))
+		return -1;
+
+	/* qmi_wwan requires netdev DOWN before switching raw_ip mode */
+	doSystem("ifconfig %s down 2>/dev/null", ndis_ifname);
+	fp = fopen(path, "w");
+	if (fp) {
+		fputs(enable ? "Y\n" : "N\n", fp);
+		fclose(fp);
+	}
+	doSystem("ifconfig %s mtu %d up 0.0.0.0 2>/dev/null", ndis_ifname, mtu);
 	return 0;
 }
 
@@ -331,12 +375,12 @@ get_qmi_handle(const char *fn)
 }
 
 static int
-qmi_control_network(const char* control_node, int is_start)
+qmi_control_network(const char *ndis_ifname, const char* control_node, int is_start)
 {
 	int qmi_client_id = -1;
 
 	if (is_start) {
-		int i;
+		int i, use_raw_ip;
 		char *qmi_nets, *pin_code, *usr_name, *usr_pass;
 		char clid_cmd[32], auth_cmd[128];
 		
@@ -347,9 +391,21 @@ qmi_control_network(const char* control_node, int is_start)
 				"/bin/uqmi", control_node, "--verify-pin1", pin_code);
 		}
 		
-		/* set interface format as 802.3 */
-		doSystem("%s -d /dev/%s %s %s",
-			"/bin/uqmi", control_node, "--set-data-format", "802.3");
+		/* Modern Qualcomm SDX20/SDX55/MDM9x40 cards (DW5821e, Foxconn, Quectel, Sierra) require raw-ip */
+		use_raw_ip = is_modern_rawip_qmi_card(ndis_ifname);
+		if (use_raw_ip) {
+			set_qmi_raw_ip_sysfs(ndis_ifname, 1);
+			doSystem("%s -d /dev/%s %s %s",
+				"/bin/uqmi", control_node, "--set-data-format", "raw-ip");
+		} else {
+			set_qmi_raw_ip_sysfs(ndis_ifname, 0);
+			if (doSystem("%s -d /dev/%s %s %s",
+				"/bin/uqmi", control_node, "--set-data-format", "802.3") != 0) {
+				set_qmi_raw_ip_sysfs(ndis_ifname, 1);
+				doSystem("%s -d /dev/%s %s %s",
+					"/bin/uqmi", control_node, "--set-data-format", "raw-ip");
+			}
+		}
 		
 		/* setup network modes */
 		qmi_nets = "all";
@@ -505,14 +561,19 @@ ndis_control_network(char *ndis_ifname, int devnum, int is_start)
 	if (valid_node >= 0)
 		sprintf(control_node_wdm, "cdc-wdm%d", valid_node);
 
-	/* check tty device */
+	/* check tty device (prefer ttyUSB then ttyACM for Fibocom/Intel/MTK cards) */
 	valid_node = get_modem_node("ttyUSB", devnum, NULL);
-	if (valid_node >= 0)
+	if (valid_node >= 0) {
 		sprintf(control_node_tty, "ttyUSB%d", valid_node);
+	} else {
+		valid_node = get_modem_node("ttyACM", devnum, NULL);
+		if (valid_node >= 0)
+			sprintf(control_node_tty, "ttyACM%d", valid_node);
+	}
 
 	if (strlen(control_node_wdm) > 0) {
 		if (is_usbnet_has_module(ndis_ifname, "qmi_wwan"))
-			return qmi_control_network(control_node_wdm, is_start);
+			return qmi_control_network(ndis_ifname, control_node_wdm, is_start);
 		
 		if (is_usbnet_has_module(ndis_ifname, "cdc_mbim"))
 			return mbim_control_network(control_node_wdm, is_start);
@@ -528,6 +589,10 @@ ndis_control_network(char *ndis_ifname, int devnum, int is_start)
 		if (is_usbnet_has_module(ndis_ifname, "sierra_net"))
 			return sierra_control_network(control_node_tty, is_start);
 	}
+
+	/* Plug-and-play ECM / RNDIS / HiLink / USB-Tethering interfaces do not need QMI dialer */
+	if (is_usbnet_has_module(ndis_ifname, "cdc_ether") || is_usbnet_has_module(ndis_ifname, "rndis_host"))
+		return 0;
 
 	return 1;
 }
@@ -601,16 +666,17 @@ reload_modem_modules(int modem_type, int reload)
 	ret |= module_smart_unload("sierra", 1);
 	ret |= module_smart_unload("qcserial", 1);
 	ret |= module_smart_unload("cdc_acm", 1);
-	if (modem_type == 3) {
+	if (modem_type >= 3) {
 		if (ret)
 			sleep(1);
 		module_smart_load("cdc_ether", NULL);
 		module_smart_load("rndis_host", NULL);
 		module_smart_load("qmi_wwan", NULL);
-		module_smart_load("cdc_ncm", "prefer_mbim=0");
+		module_smart_load("cdc_ncm", (modem_type == 7) ? "prefer_mbim=1" : "prefer_mbim=0");
 		module_smart_load("huawei_cdc_ncm", NULL);
 		module_smart_load("cdc_mbim", NULL);
 		module_smart_load("sierra_net", NULL);
+		module_smart_load("cdc_acm", NULL);
 	} else {
 		ret |= module_smart_unload("sierra_net", 1);
 		ret |= module_smart_unload("cdc_mbim", 1);
@@ -677,7 +743,7 @@ safe_remove_usb_modem(void)
 	doSystem("killall %s %s", "-q", "usb_modeswitch");
 	doSystem("killall %s %s", "-q", "eject");
 
-	if (nvram_get_int("modem_type") == 3)
+	if (nvram_get_int("modem_type") >= 3)
 	{
 		char* svcs[] = { "udhcpc", NULL };
 		
@@ -792,6 +858,17 @@ launch_usb_modeswitch(int vid, int pid, int inquire)
 	const char *arg_inq = "";
 	const struct ums_ma_addon_t *ua;
 	int i;
+
+	/* Respect disabled ZeroCD mode and ALWAYS protect native M.2 4G/5G WWAN cards
+	 * (Dell DW5821e, Foxconn T77W968, Quectel, Sierra, Fibocom, MeigLink, SIMCom, Telit)
+	 * from accidental usb-modeswitch interference! */
+	if (nvram_get_int("modem_zcd") == 2 ||
+	    vid == 0x413c || vid == 0x0489 || vid == 0x2c7c ||
+	    vid == 0x1199 || vid == 0x2cb7 || vid == 0x2dee ||
+	    vid == 0x1e0e || vid == 0x1bc7 || vid == 0x305a) {
+		logmessage("usb_modeswitch", "skip modeswitch for 4G/5G WWAN device %04x:%04x", vid, pid);
+		return 1;
+	}
 
 	addon[0] = 0;
 

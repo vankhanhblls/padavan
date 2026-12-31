@@ -43,6 +43,14 @@
 .vk-chk-col { text-align: center !important; white-space: nowrap; width: 44px; }
 .vk-small { font-size: 10.5px; color: #666; line-height: 1.25; }
 .vk-embed-body { background: #fff !important; padding: 6px !important; margin: 0 !important; }
+.vk-modal-bg { display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.55); z-index:9998; overflow-y:auto; padding:18px 8px; }
+.vk-modal-box { background:#fff; max-width:620px; margin:0 auto; border-radius:5px; box-shadow:0 6px 24px rgba(0,0,0,0.3); overflow:hidden; }
+.vk-modal-hdr { background:#2c3e50; color:#fff; padding:9px 12px; font-weight:bold; display:flex; justify-content:space-between; align-items:center; }
+.vk-modal-body { padding:12px; }
+.vk-form-grid { display:flex; flex-wrap:wrap; gap:8px; }
+.vk-form-field { flex:1 1 170px; min-width:150px; }
+.vk-form-field label { display:block; font-size:11px; font-weight:bold; margin-bottom:2px; color:#333; }
+.vk-form-field input, .vk-form-field select { width:100%; box-sizing:border-box; height:28px; font-size:12px; margin-bottom:0; }
 </style>
 
 <script>
@@ -321,6 +329,7 @@ function renderNodes(nodes) {
 			'<td>' + ipInfo + '</td>' +
 			'<td style="white-space:nowrap;">' +
 				'<button type="button" class="btn btn-mini btn-info" id="chkbtn_' + escHtml(n.id) + '" onclick="checkOneNode(\'' + escHtml(n.id) + '\')">Kiểm tra</button> ' +
+				'<button type="button" class="btn btn-mini btn-warning" onclick="openEditNode(\'' + escHtml(n.id) + '\')">Sửa</button> ' +
 				'<button type="button" class="btn btn-mini btn-danger" onclick="deleteNode(\'' + escHtml(n.id) + '\')">Xóa</button>' +
 			'</td>' +
 		'</tr>');
@@ -376,6 +385,230 @@ function clearDeadNodes() {
 		showToast('Đã xóa ' + (res.removed || 0) + ' máy chủ lỗi.', false);
 		loadState(true);
 	});
+}
+
+function findNodeById(id) {
+	if (!vkData || !vkData.config || !vkData.config.nodes) return null;
+	var list = vkData.config.nodes;
+	for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+	return null;
+}
+
+function toggleEditProtoFields() {
+	var p = ($j('#en_proto').val() || '').toLowerCase();
+	var isAuth = (p === 'socks5' || p === 'socks4' || p === 'http' || p === 'https');
+	var isUUID = (p === 'vmess' || p === 'vless');
+	var isSS = (p === 'ss');
+	var isPass = (p === 'trojan' || p === 'ss' || isAuth);
+	var isStream = (p === 'vmess' || p === 'vless' || p === 'trojan');
+	var tls = ($j('#en_tls').val() || 'none').toLowerCase();
+
+	$j('.en-auth-only').toggle(isAuth);
+	$j('.en-uuid-only').toggle(isUUID);
+	$j('.en-vmess-only').toggle(p === 'vmess');
+	$j('.en-vless-only').toggle(p === 'vless');
+	$j('.en-ss-only').toggle(isSS);
+	$j('.en-pass-only').toggle(isPass);
+	$j('.en-stream-only').toggle(isStream);
+	$j('.en-reality-only').toggle(p === 'vless' && tls === 'reality');
+}
+
+function openEditNode(id) {
+	var n = findNodeById(id);
+	if (!n) { showToast('Không tìm thấy máy chủ!', true); return; }
+	$j('#en_id').val(n.id);
+	$j('#en_uri').val(n.raw_uri || '');
+	$j('#en_name').val(n.name || '');
+	$j('#en_proto').val(n.protocol || 'socks5');
+	$j('#en_host').val(n.host || '');
+	$j('#en_port').val(n.port || '');
+	$j('#en_user').val(n.username || '');
+	$j('#en_pass').val(n.password || '');
+	$j('#en_uuid').val(n.uuid || '');
+	$j('#en_aid').val(n.alter_id || 0);
+	$j('#en_sec').val(n.security || (n.protocol === 'vless' ? 'none' : 'auto'));
+	$j('#en_method').val(n.method || 'aes-256-gcm');
+	$j('#en_net').val(n.network || 'tcp');
+	$j('#en_tls').val(n.tls || 'none');
+	$j('#en_sni').val(n.sni || '');
+	$j('#en_hosthdr').val(n.host_header || '');
+	$j('#en_path').val(n.path || '');
+	$j('#en_svc').val(n.service_name || '');
+	$j('#en_fp').val(n.fingerprint || '');
+	$j('#en_pbk').val(n.public_key || '');
+	$j('#en_sid').val(n.short_id || '');
+	$j('#en_flow').val(n.flow || '');
+	$j('#en_alpn').val(n.alpn || '');
+	toggleEditProtoFields();
+	$j('#vk_edit_modal').fadeIn(120);
+}
+
+function closeEditNode() {
+	$j('#vk_edit_modal').fadeOut(120);
+}
+
+function saveEditedNode(useUriOnly) {
+	var id = $j('#en_id').val();
+	if (!id) return;
+	var payload = { action: 'edit_node', node_id: id };
+	if (useUriOnly) {
+		var u = $j('#en_uri').val().trim();
+		if (!u) { showToast('Vui lòng dán đường dẫn VPN/Proxy mới!', true); return; }
+		payload.uri = u;
+		payload.node = { id: id, name: $j('#en_name').val().trim() };
+	} else {
+		var host = $j('#en_host').val().trim();
+		var port = parseInt($j('#en_port').val(), 10) || 0;
+		if (!host || port < 1 || port > 65535) {
+			showToast('Vui lòng nhập Địa chỉ máy chủ và Cổng hợp lệ (1-65535)!', true);
+			return;
+		}
+		payload.node = {
+			id: id,
+			name: $j('#en_name').val().trim(),
+			protocol: $j('#en_proto').val(),
+			host: host,
+			port: port,
+			username: $j('#en_user').val(),
+			password: $j('#en_pass').val(),
+			uuid: $j('#en_uuid').val().trim(),
+			alter_id: parseInt($j('#en_aid').val(), 10) || 0,
+			security: $j('#en_sec').val().trim(),
+			method: $j('#en_method').val().trim(),
+			network: $j('#en_net').val(),
+			tls: $j('#en_tls').val(),
+			sni: $j('#en_sni').val().trim(),
+			host_header: $j('#en_hosthdr').val().trim(),
+			path: $j('#en_path').val().trim(),
+			service_name: $j('#en_svc').val().trim(),
+			fingerprint: $j('#en_fp').val().trim(),
+			public_key: $j('#en_pbk').val().trim(),
+			short_id: $j('#en_sid').val().trim(),
+			flow: $j('#en_flow').val().trim(),
+			alpn: $j('#en_alpn').val().trim()
+		};
+	}
+	showToast('Đang lưu thay đổi máy chủ...', false);
+	apiPost(payload, function(res) {
+		if (!res || !res.ok) { showToast((res && res.error) ? res.error : 'Lưu máy chủ thất bại', true); return; }
+		closeEditNode();
+		showToast('Đã cập nhật máy chủ [' + (res.node ? res.node.name : '') + '] thành công!', false);
+		loadState(true);
+	});
+}
+
+function triggerDownloadText(filename, content, mimeType) {
+	try {
+		var blob = new Blob([content], { type: mimeType || 'text/plain;charset=utf-8' });
+		var url = (window.URL || window.webkitURL).createObjectURL(blob);
+		var a = document.createElement('a');
+		a.href = url;
+		a.download = filename;
+		document.body.appendChild(a);
+		a.click();
+		setTimeout(function() {
+			document.body.removeChild(a);
+			(window.URL || window.webkitURL).revokeObjectURL(url);
+		}, 300);
+	} catch(e) {
+		showToast('Trình duyệt không hỗ trợ tải tự động, hãy sao chép nội dung!', true);
+	}
+}
+
+function getDateStamp() {
+	var d = new Date();
+	var p = function(n) { return n < 10 ? ('0' + n) : String(n); };
+	return d.getFullYear() + p(d.getMonth()+1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes());
+}
+
+function openExportModal() {
+	$j('#exp_nodes_text').val('Đang tạo danh sách...');
+	$j('#vk_export_modal').fadeIn(120);
+	apiGet('export_nodes', '', function(res) {
+		if (!res || !res.ok) {
+			$j('#exp_nodes_text').val('');
+			showToast((res && res.error) ? res.error : 'Không xuất được danh sách VPN/Proxy', true);
+			return;
+		}
+		$j('#exp_nodes_count').text(res.count || 0);
+		$j('#exp_nodes_text').val(res.text || '');
+	});
+}
+
+function closeExportModal() {
+	$j('#vk_export_modal').fadeOut(120);
+}
+
+function copyExportNodes() {
+	var el = document.getElementById('exp_nodes_text');
+	if (!el || !el.value) { showToast('Không có dữ liệu để sao chép', true); return; }
+	el.select();
+	try {
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(el.value);
+		} else {
+			document.execCommand('copy');
+		}
+		showToast('Đã sao chép toàn bộ danh sách VPN / Proxy!', false);
+	} catch(e) {
+		showToast('Hãy bôi đen và nhấn Ctrl+C để sao chép', false);
+	}
+}
+
+function downloadExportNodes() {
+	var txt = $j('#exp_nodes_text').val();
+	if (!txt) { showToast('Chưa có máy chủ VPN/Proxy nào để xuất!', true); return; }
+	triggerDownloadText('vkproxy_nodes_' + getDateStamp() + '.txt', txt, 'text/plain;charset=utf-8');
+	showToast('Đã tải xuống danh sách VPN / Proxy (.txt)!', false);
+}
+
+function downloadFullConfig() {
+	showToast('Đang xuất toàn bộ cấu hình VKProxy...', false);
+	apiGet('export_config', '', function(res) {
+		if (!res || !res.ok || !res.config) {
+			showToast((res && res.error) ? res.error : 'Xuất cấu hình thất bại', true);
+			return;
+		}
+		var out = JSON.stringify({
+			vkproxy_backup: true,
+			version: res.version || 'VK-2026',
+			exported_at: res.exported_at || '',
+			config: res.config
+		}, null, 2);
+		triggerDownloadText('vkproxy_config_' + getDateStamp() + '.json', out, 'application/json;charset=utf-8');
+		showToast('Đã tải xuống file sao lưu toàn bộ cấu hình (.json)!', false);
+	});
+}
+
+function handleImportConfigFile(input) {
+	if (!input || !input.files || !input.files.length) return;
+	var file = input.files[0];
+	var reader = new FileReader();
+	reader.onload = function(e) {
+		try {
+			var parsed = JSON.parse(e.target.result);
+			var cfgObj = parsed.config ? parsed.config : parsed;
+			if (!cfgObj || typeof cfgObj !== 'object' || (!Array.isArray(cfgObj.nodes) && !Array.isArray(cfgObj.devices))) {
+				showToast('File không phải định dạng cấu hình VKProxy hợp lệ!', true);
+				return;
+			}
+			if (!confirm('Khôi phục cấu hình từ file "' + file.name + '"? Cấu hình hiện tại sẽ được thay thế!')) return;
+			showToast('Đang khôi phục cấu hình...', false);
+			apiPost({ action: 'import_config', config: cfgObj }, function(res) {
+				if (!res || !res.ok) {
+					showToast((res && res.error) ? res.error : 'Khôi phục cấu hình thất bại', true);
+					return;
+				}
+				closeExportModal();
+				showToast('Khôi phục thành công: ' + (res.nodes||0) + ' máy chủ, ' + (res.devices||0) + ' thiết bị!', false);
+				loadState(true);
+			});
+		} catch(err) {
+			showToast('Lỗi đọc file JSON: ' + err.message, true);
+		}
+		input.value = '';
+	};
+	reader.readAsText(file);
 }
 
 function renderSubs(subs) {
@@ -510,6 +743,7 @@ function vkBoot() {
 									<td><b>Thiết bị:</b> <span id="st_devs">...</span></td>
 									<td style="text-align:right;white-space:nowrap;">
 										<span id="st_time" class="vk-small" style="font-weight:bold;color:#333;margin-right:4px;"></span>
+										<button type="button" class="btn btn-mini btn-success" onclick="openExportModal()">Xuất / Nhập cấu hình</button>
 										<button type="button" class="btn btn-mini" onclick="syncTimeNow()">Đồng bộ giờ</button>
 										<button type="button" class="btn btn-mini btn-primary" onclick="loadState()">Làm mới</button>
 									</td>
@@ -587,6 +821,7 @@ function vkBoot() {
 									</select>
 									<button type="button" class="btn btn-small btn-primary" onclick="importBulkNodes()">Nhập danh sách</button>
 									<button type="button" class="btn btn-small btn-info" onclick="checkAllNodes()" style="margin-left:6px;">Kiểm tra tất cả</button>
+									<button type="button" class="btn btn-small btn-success" onclick="openExportModal()" style="margin-left:4px;">Xuất cấu hình</button>
 									<button type="button" class="btn btn-small btn-warning" onclick="clearDeadNodes()" style="margin-left:4px;">Xóa máy chủ lỗi</button>
 									<span id="vk_check_status" style="display:none;margin-left:8px;font-weight:bold;color:#2980b9;"></span>
 								</div>
@@ -651,6 +886,170 @@ function vkBoot() {
 	</div>
 
 	<div id="footer"></div>
+</div>
+
+<!-- MODAL: EDIT VPN / PROXY NODE -->
+<div id="vk_edit_modal" class="vk-modal-bg" onclick="if(event.target===this) closeEditNode();">
+	<div class="vk-modal-box">
+		<div class="vk-modal-hdr">
+			<span>Chỉnh sửa máy chủ VPN / Proxy</span>
+			<button type="button" class="btn btn-mini" onclick="closeEditNode()">Đóng</button>
+		</div>
+		<div class="vk-modal-body">
+			<input type="hidden" id="en_id">
+			<div class="vk-card" style="padding:8px;">
+				<label style="font-size:11px;font-weight:bold;margin-bottom:3px;">Cập nhật nhanh bằng đường dẫn URI (tuỳ chọn):</label>
+				<div style="display:flex;gap:6px;">
+					<input type="text" id="en_uri" style="flex:1;margin:0;font-family:monospace;font-size:11px;" placeholder="vmess://... hoặc vless://... hoặc socks5://...">
+					<button type="button" class="btn btn-small btn-info" onclick="saveEditedNode(true)">Lưu theo URI</button>
+				</div>
+				<div class="vk-small" style="margin-top:3px;">* Thiết bị đang gắn máy chủ này sẽ tự động chuyển sang cấu hình mới, không cần chọn lại!</div>
+			</div>
+
+			<div class="vk-form-grid">
+				<div class="vk-form-field">
+					<label>Tên hiển thị</label>
+					<input type="text" id="en_name">
+				</div>
+				<div class="vk-form-field">
+					<label>Giao thức</label>
+					<select id="en_proto" onchange="toggleEditProtoFields()">
+						<option value="socks5">SOCKS5</option>
+						<option value="http">HTTP</option>
+						<option value="https">HTTPS</option>
+						<option value="vmess">VMess</option>
+						<option value="vless">VLESS</option>
+						<option value="trojan">Trojan</option>
+						<option value="ss">Shadowsocks (SS)</option>
+						<option value="socks4">SOCKS4</option>
+					</select>
+				</div>
+				<div class="vk-form-field">
+					<label>Địa chỉ máy chủ (Host / IP)</label>
+					<input type="text" id="en_host">
+				</div>
+				<div class="vk-form-field">
+					<label>Cổng (Port)</label>
+					<input type="number" id="en_port" min="1" max="65535">
+				</div>
+
+				<div class="vk-form-field en-auth-only">
+					<label>Tài khoản (Username)</label>
+					<input type="text" id="en_user">
+				</div>
+				<div class="vk-form-field en-ss-only">
+					<label>Phương thức mã hóa (Method)</label>
+					<input type="text" id="en_method" placeholder="aes-256-gcm, chacha20-ietf-poly1305">
+				</div>
+				<div class="vk-form-field en-pass-only">
+					<label>Mật khẩu (Password)</label>
+					<input type="text" id="en_pass">
+				</div>
+				<div class="vk-form-field en-uuid-only">
+					<label>UUID</label>
+					<input type="text" id="en_uuid">
+				</div>
+				<div class="vk-form-field en-vmess-only">
+					<label>AlterID</label>
+					<input type="number" id="en_aid" min="0">
+				</div>
+				<div class="vk-form-field en-uuid-only">
+					<label>Mã hóa / Security</label>
+					<input type="text" id="en_sec" placeholder="auto / none">
+				</div>
+				<div class="vk-form-field en-vless-only">
+					<label>Flow (XTLS)</label>
+					<input type="text" id="en_flow" placeholder="xtls-rprx-vision">
+				</div>
+
+				<div class="vk-form-field en-stream-only">
+					<label>Giao vận (Network)</label>
+					<select id="en_net">
+						<option value="tcp">TCP</option>
+						<option value="ws">WebSocket (ws)</option>
+						<option value="grpc">gRPC</option>
+						<option value="httpupgrade">HTTPUpgrade</option>
+						<option value="h2">HTTP/2 (h2)</option>
+					</select>
+				</div>
+				<div class="vk-form-field en-stream-only">
+					<label>Bảo mật tầng truyền (TLS)</label>
+					<select id="en_tls" onchange="toggleEditProtoFields()">
+						<option value="none">Không (none)</option>
+						<option value="tls">TLS</option>
+						<option value="reality">REALITY</option>
+					</select>
+				</div>
+				<div class="vk-form-field en-stream-only">
+					<label>SNI / ServerName</label>
+					<input type="text" id="en_sni">
+				</div>
+				<div class="vk-form-field en-stream-only">
+					<label>Host Header</label>
+					<input type="text" id="en_hosthdr">
+				</div>
+				<div class="vk-form-field en-stream-only">
+					<label>Path</label>
+					<input type="text" id="en_path" placeholder="/">
+				</div>
+				<div class="vk-form-field en-stream-only">
+					<label>gRPC ServiceName</label>
+					<input type="text" id="en_svc">
+				</div>
+				<div class="vk-form-field en-stream-only">
+					<label>Fingerprint (fp)</label>
+					<input type="text" id="en_fp" placeholder="chrome">
+				</div>
+				<div class="vk-form-field en-stream-only">
+					<label>ALPN</label>
+					<input type="text" id="en_alpn" placeholder="h2,http/1.1">
+				</div>
+				<div class="vk-form-field en-reality-only">
+					<label>Reality PublicKey (pbk)</label>
+					<input type="text" id="en_pbk">
+				</div>
+				<div class="vk-form-field en-reality-only">
+					<label>Reality ShortID (sid)</label>
+					<input type="text" id="en_sid">
+				</div>
+			</div>
+
+			<div style="margin-top:12px;text-align:right;">
+				<button type="button" class="btn btn-small" onclick="closeEditNode()">Hủy</button>
+				<button type="button" class="btn btn-small btn-primary" onclick="saveEditedNode(false)" style="margin-left:6px;">Lưu thay đổi</button>
+			</div>
+		</div>
+	</div>
+</div>
+
+<!-- MODAL: EXPORT / IMPORT CONFIG -->
+<div id="vk_export_modal" class="vk-modal-bg" onclick="if(event.target===this) closeExportModal();">
+	<div class="vk-modal-box">
+		<div class="vk-modal-hdr">
+			<span>Xuất &amp; Sao lưu cấu hình VPN / Proxy</span>
+			<button type="button" class="btn btn-mini" onclick="closeExportModal()">Đóng</button>
+		</div>
+		<div class="vk-modal-body">
+			<div class="vk-card">
+				<b>1. Xuất danh sách máy chủ VPN / Proxy (<span id="exp_nodes_count">0</span> máy chủ):</b>
+				<textarea id="exp_nodes_text" rows="6" style="width:98%;margin-top:6px;font-family:monospace;font-size:11px;" readonly></textarea>
+				<div style="margin-top:6px;">
+					<button type="button" class="btn btn-small btn-info" onclick="copyExportNodes()">Sao chép danh sách</button>
+					<button type="button" class="btn btn-small btn-primary" onclick="downloadExportNodes()" style="margin-left:6px;">Tải file danh sách (.txt)</button>
+				</div>
+			</div>
+
+			<div class="vk-card" style="margin-bottom:0;">
+				<b>2. Sao lưu &amp; Khôi phục toàn bộ cấu hình VKProxy (.json):</b>
+				<div class="vk-small" style="margin:4px 0 8px 0;">Bao gồm tất cả cài đặt chung, danh sách VPN/Proxy, Link đăng ký, cấu hình từng thiết bị MAC và cài đặt Mesh.</div>
+				<button type="button" class="btn btn-small btn-success" onclick="downloadFullConfig()">Tải file cấu hình (.json)</button>
+				<label class="btn btn-small btn-warning" style="margin-left:6px;margin-bottom:0;cursor:pointer;">
+					Nhập cấu hình (.json)
+					<input type="file" accept=".json,application/json" style="display:none;" onchange="handleImportConfigFile(this)">
+				</label>
+			</div>
+		</div>
+	</div>
 </div>
 
 <script>

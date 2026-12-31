@@ -24,6 +24,7 @@ all:
 	make -C lzma
 ifeq ($(CONFIG_RT2880_ROOTFS_IN_FLASH),y)
 	make -C mksquashfs_xz
+	make -C vk_sqfs_crypt
 endif
 
 clean:
@@ -34,3 +35,4 @@ clean:
 	make -C mkimage clean
 	make -C lzma clean
 	make -C mksquashfs_xz clean
+	make -C vk_sqfs_crypt clean

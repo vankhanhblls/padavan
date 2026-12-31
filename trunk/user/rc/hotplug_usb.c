@@ -119,7 +119,7 @@ out_unlock:
 
 int mdev_sg_main(int argc, char **argv)
 {
-	int isLock;
+	int isLock, zcd_mode;
 	char *device_name, *action;
 
 	if (argc < 3){
@@ -147,15 +147,25 @@ int mdev_sg_main(int argc, char **argv)
 		return 1;
 	}
 
-	if (nvram_get_int("modem_zcd") != 0) {
+	zcd_mode = nvram_get_int("modem_zcd");
+	if (zcd_mode == 2) {
+		/* ZeroCD / usb-modeswitch disabled by user (required for Dell DW5821e & M.2 4G/5G cards) */
+		usb_dbg("(%s): ZeroCD disabled (modem_zcd=2), skip modeswitch.\n", device_name);
+	} else if (zcd_mode == 1) {
 		if (module_smart_load("sr_mod", NULL))
 			sleep(1);
 	} else {
 		char vid[8] = {0}, pid[8] = {0};
 		char usb_port_id[64] = {0};
 		if (get_usb_port_by_device(device_name, usb_port_id, sizeof(usb_port_id))) {
-			if (get_usb_vid(usb_port_id, vid, sizeof(vid)) && get_usb_pid(usb_port_id, pid, sizeof(pid)))
-				doSystem("/sbin/zerocd %s %s", vid, pid);
+			if (get_usb_vid(usb_port_id, vid, sizeof(vid)) && get_usb_pid(usb_port_id, pid, sizeof(pid))) {
+				int ivid = (int)strtol(vid, NULL, 16);
+				/* Never run usb-modeswitch on native M.2/PCIe 4G/5G WWAN cards (DW5821e, Foxconn, Quectel, Sierra, Fibocom, SIMCom, Meig, Telit) */
+				if (ivid != 0x413c && ivid != 0x0489 && ivid != 0x2c7c &&
+				    ivid != 0x1199 && ivid != 0x2cb7 && ivid != 0x2dee &&
+				    ivid != 0x1e0e && ivid != 0x1bc7 && ivid != 0x305a)
+					doSystem("/sbin/zerocd %s %s", vid, pid);
+			}
 		}
 	}
 
@@ -312,7 +322,7 @@ int mdev_net_main(int argc, char **argv)
 		fclose(fp);
 	}
 
-	if (nvram_invmatch("modem_prio", "0") && nvram_match("modem_rule", "1") && nvram_match("modem_type", "3"))
+	if (nvram_invmatch("modem_prio", "0") && nvram_match("modem_rule", "1") && nvram_get_int("modem_type") >= 3)
 		notify_rc("on_hotplug_usb_modem");
 
 	usb_dbg("(%s): Success!\n", device_name);
@@ -380,7 +390,7 @@ int mdev_tty_main(int argc, char **argv)
 		fclose(fp);
 	}
 
-	if (nvram_invmatch("modem_prio", "0") && nvram_match("modem_rule", "1") && nvram_invmatch("modem_type", "3"))
+	if (nvram_invmatch("modem_prio", "0") && nvram_match("modem_rule", "1") && nvram_get_int("modem_type") < 3)
 		notify_rc("on_hotplug_usb_modem");
 
 	usb_dbg("(%s): Success!\n", device_name);

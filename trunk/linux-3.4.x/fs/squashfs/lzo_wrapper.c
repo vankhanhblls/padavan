@@ -31,6 +31,7 @@
 #include "squashfs_fs_sb.h"
 #include "squashfs.h"
 #include "decompressor.h"
+#include "vk_sqfs_crypt.h"
 
 struct squashfs_lzo {
 	void	*input;
@@ -91,7 +92,10 @@ static int lzo_uncompress(struct squashfs_sb_info *msblk, void **buffer,
 			goto block_release;
 
 		avail = min(bytes, msblk->devblksize - offset);
-		memcpy(buff, bh[i]->b_data + offset, avail);
+		vk_sqfs_xor_copy((unsigned char *)buff,
+			(const unsigned char *)bh[i]->b_data + offset,
+			avail,
+			((u64)bh[i]->b_blocknr << msblk->devblksize_log2) + offset);
 		buff += avail;
 		bytes -= avail;
 		offset = 0;

@@ -885,7 +885,7 @@ start_wan(void)
 #if defined (USE_USB_SUPPORT)
 		if (get_usb_modem_wan(unit))
 		{
-			if (nvram_get_int("modem_type") == 3)
+			if (nvram_get_int("modem_type") >= 3)
 			{
 				launch_wan_usbnet(unit);
 			}
@@ -1556,7 +1556,7 @@ manual_wan_disconnect(void)
 	wan_proto = get_wan_proto(0);
 	if (get_usb_modem_wan(0))
 	{
-		if (nvram_get_int("modem_type") == 3)
+		if (nvram_get_int("modem_type") >= 3)
 			stop_wan();
 		else
 			stop_wan_ppp();
@@ -1991,7 +1991,7 @@ get_wan_ifname(char wan_ifname[16])
 	char *ifname_temp = get_wan_unit_value(unit, "ifname_t");
 
 	if (get_usb_modem_wan(unit)){
-		if (nvram_get_int("modem_type") == 3) {
+		if (nvram_get_int("modem_type") >= 3) {
 			if (is_usbnet_interface(ifname_temp))
 				ifname = ifname_temp;
 		} else {

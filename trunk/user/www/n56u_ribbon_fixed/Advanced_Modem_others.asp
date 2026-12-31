@@ -78,24 +78,24 @@ function switch_modem_rule(){
 }
 
 function switch_modem_type(){
-	var mtype = document.form.modem_type.value;
-	if (mtype == "3") {
+	var mtype = parseInt(document.form.modem_type.value, 10) || 0;
+	if (mtype >= 3) {
 		$("row_modem_dial").style.display = "none";
 		$("row_modem_apn").style.display = "";
 		$("row_modem_nets").style.display = "";
 		
-		$("hint_user").innerHTML = "* QMI only";
-		$("hint_pass").innerHTML = "* QMI only";
-		$("hint_node").innerHTML = "* NCM only";
-		$("hint_nets").innerHTML = "* QMI only";
-		$("hint_pin").innerHTML  = "* QMI only";
-		$("hint_cmd").innerHTML  = "* NCM only";
+		$("hint_user").innerHTML = "* QMI / 4G-5G";
+		$("hint_pass").innerHTML = "* QMI / 4G-5G";
+		$("hint_node").innerHTML = "* NCM / AT";
+		$("hint_nets").innerHTML = "* QMI / 4G-5G";
+		$("hint_pin").innerHTML  = "* QMI / 4G-5G";
+		$("hint_cmd").innerHTML  = "* NCM / AT";
 	}
 	else {
 		$("row_modem_dial").style.display = "";
 		$("row_modem_nets").style.display = "none";
 		
-		if (mtype == "1")
+		if (mtype == 1)
 			$("row_modem_apn").style.display = "none";
 		else
 			$("row_modem_apn").style.display = "";
@@ -109,6 +109,32 @@ function switch_modem_type(){
 	}
 	gen_list();
 	show_APN_list();
+}
+
+function runQuickFixUSB(){
+	var st = document.getElementById('vk_fix_usb_status');
+	if (st) { st.style.display = 'block'; st.innerHTML = 'Đang chạy Fix USB Modem (tắt xung đột usb-modeswitch, nạp driver &amp; kết nối lại)...'; }
+	$j.ajax({
+		url: '/vkproxy.cgi?_=' + (new Date().getTime()),
+		type: 'POST',
+		contentType: 'application/json; charset=utf-8',
+		data: JSON.stringify({ action: 'fix_usb' }),
+		dataType: 'json',
+		timeout: 36000,
+		success: function(res) {
+			if (!st) return;
+			if (res && res.ok) {
+				st.className = 'alert alert-success';
+				st.innerHTML = '<b>Fix USB hoàn tất!</b><pre style="margin:6px 0 0 0;font-size:11px;max-height:160px;overflow:auto;">' + (res.report || 'OK') + '</pre>';
+			} else {
+				st.className = 'alert alert-error';
+				st.innerHTML = '<b>Lỗi Fix USB:</b> ' + ((res && res.error) ? res.error : 'Không phản hồi');
+			}
+		},
+		error: function() {
+			if (st) { st.className = 'alert alert-error'; st.innerHTML = 'Không kết nối được dịch vụ hỗ trợ USB (/vkproxy.cgi).'; }
+		}
+	});
 }
 
 function change_modem_dns_auto(){
@@ -130,16 +156,17 @@ function change_modem_dns_auto(){
 
 function gen_list(){
 	var i;
-	var mtype = document.form.modem_type.value;
+	var mtype = parseInt(document.form.modem_type.value, 10) || 0;
 
 	gen_isp_list();
 
-	if (mtype != "3"){
+	if (mtype < 3){
+		var mtypeStr = String(mtype);
 		var sp_idx = 0;
 		var sp_len = 0;
 		var ar_len = protolist.length;
 		for(i = 0; i < ar_len; i++){
-			if(protolist[i] == mtype){
+			if(protolist[i] == mtypeStr){
 				if (sp_len == 0)
 					sp_idx = i;
 				sp_len++;
@@ -183,13 +210,13 @@ function gen_list(){
 
 	for(i = 0; i < isplist.length; i++){
 		var caption = isplist[i];
-		if (mtype == "3"){
+		if (mtype >= 3){
 			if (protolist[i] == "1")
 				caption = caption + " (EVDO)";
 			else if (protolist[i] == "2")
 				caption = caption + " (TD-SCDMA)";
 			else if (protolist[i] == "3")
-				caption = caption + " (LTE)";
+				caption = caption + " (4G/5G LTE)";
 		}
 		$("modem_isp").options[i] = new Option(caption, isplist[i]);
 		if(isplist[i] == isp)
@@ -338,11 +365,15 @@ function done_validating(action){
                                         <tr>
                                             <th width="50%"><#ModemType#></th>
                                             <td>
-                                                <select name="modem_type" class="input" onchange="switch_modem_type();">
-                                                    <option value="0" <% nvram_match_x("", "modem_type", "0", "selected"); %>>RAS: WCDMA (UMTS)</option>
-                                                    <option value="1" <% nvram_match_x("", "modem_type", "1", "selected"); %>>RAS: CDMA2000 (EVDO)</option>
-                                                    <option value="2" <% nvram_match_x("", "modem_type", "2", "selected"); %>>RAS: TD-SCDMA</option>
-                                                    <option value="3" <% nvram_match_x("", "modem_type", "3", "selected"); %>>NDIS: LTE and other</option>
+                                                <select name="modem_type" class="input" style="width: 310px;" onchange="switch_modem_type();">
+                                                    <option value="3" <% nvram_match_x("", "modem_type", "3", "selected"); %>>NDIS: Tự động 4G/5G (QMI / ECM / RNDIS / NCM / HiLink)</option>
+                                                    <option value="4" <% nvram_match_x("", "modem_type", "4", "selected"); %>>QMI 4G/5G (Dell DW5821e, Quectel, Sierra, Foxconn, SIMCom)</option>
+                                                    <option value="5" <% nvram_match_x("", "modem_type", "5", "selected"); %>>ECM / RNDIS / HiLink (USB 4G, Quectel ECM, Huawei, ZTE, Android)</option>
+                                                    <option value="6" <% nvram_match_x("", "modem_type", "6", "selected"); %>>NCM 4G/5G (Fibocom L850/L860/FM350, Huawei NCM, Brovi)</option>
+                                                    <option value="7" <% nvram_match_x("", "modem_type", "7", "selected"); %>>MBIM / Auto-Fallback (DW5821e/DW5829e, Sierra EM7565, Fibocom)</option>
+                                                    <option value="0" <% nvram_match_x("", "modem_type", "0", "selected"); %>>RAS: WCDMA / UMTS (PPP)</option>
+                                                    <option value="1" <% nvram_match_x("", "modem_type", "1", "selected"); %>>RAS: CDMA2000 / EVDO (PPP)</option>
+                                                    <option value="2" <% nvram_match_x("", "modem_type", "2", "selected"); %>>RAS: TD-SCDMA (PPP)</option>
                                                 </select>
                                             </td>
                                         </tr>
@@ -494,10 +525,19 @@ function done_validating(action){
                                         <tr>
                                             <th><#ModemZCD#></th>
                                             <td>
-                                                <select name="modem_zcd" class="input">
-                                                    <option value="0" <% nvram_match_x("", "modem_zcd", "0", "selected"); %>>usb-modeswitch</option>
-                                                    <option value="1" <% nvram_match_x("", "modem_zcd", "1", "selected"); %>>legacy eject</option>
+                                                <select name="modem_zcd" class="input" style="width: 310px;">
+                                                    <option value="2" <% nvram_match_x("", "modem_zcd", "2", "selected"); %>>Tắt usb-modeswitch (Khuyên dùng: Dell DW5821e / Card 4G-5G M.2)</option>
+                                                    <option value="0" <% nvram_match_x("", "modem_zcd", "0", "selected"); %>>usb-modeswitch (Tự bỏ qua card 4G/5G M.2)</option>
+                                                    <option value="1" <% nvram_match_x("", "modem_zcd", "1", "selected"); %>>legacy eject (USB 3G cũ)</option>
                                                 </select>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <th>Khắc phục card WWAN / USB 4G-5G:</th>
+                                            <td>
+                                                <button type="button" class="btn btn-warning" onclick="runQuickFixUSB()">Fix USB Modem ngay</button>
+                                                <a href="/vkmodem.asp" class="btn btn-info" style="margin-left:6px;">Mở Sóng 4G/5G &amp; SMS</a>
+                                                <div id="vk_fix_usb_status" class="alert alert-info" style="display:none;margin-top:8px;margin-bottom:0;"></div>
                                             </td>
                                         </tr>
                                     </table>

@@ -35,6 +35,12 @@ jobs:
           file /tmp/vkproxy-ctl-test
           rm -f /tmp/vkproxy-ctl-test
 
+      - name: Verify SquashFS firmware encryption tool (roundtrip self-test)
+        run: |
+          make -C trunk/tools/vk_sqfs_crypt
+          ./trunk/tools/vk_sqfs_crypt/vk_sqfs_crypt --self-test
+          make -C trunk/tools/vk_sqfs_crypt clean
+
       - name: Generate router build matrix
         id: set-matrix
         env:
@@ -129,6 +135,17 @@ jobs:
           fi
 
           TRX_FILE=$(ls -1 images/*.trx | head -n 1)
+          echo "=== Verifying encrypted SquashFS (rootfs cannot be inspected in firmware image) ==="
+          if [ -f images/ramdisk ] && [ "$(head -c 4 images/ramdisk)" = "hsqs" ]; then
+            echo "ERROR: Plaintext SquashFS magic 'hsqs' found at offset 0 of images/ramdisk!"
+            exit 1
+          fi
+          if grep -a -q "vkproxy.cgi" "$TRX_FILE"; then
+            echo "ERROR: Plaintext vkproxy strings found inside $TRX_FILE!"
+            exit 1
+          fi
+          echo "Firmware rootfs encryption verified OK!"
+
           TRX_SIZE=$(stat -c %s "$TRX_FILE")
           TRX_MB=$(awk "BEGIN {printf \"%.2f\", $TRX_SIZE/1048576}")
           MAX_MB=$(awk "BEGIN {printf \"%.2f\", $MAX_SAFE_SIZE/1048576}")

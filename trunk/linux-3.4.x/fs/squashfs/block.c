@@ -36,6 +36,7 @@
 #include "squashfs_fs_sb.h"
 #include "squashfs.h"
 #include "decompressor.h"
+#include "vk_sqfs_crypt.h"
 
 /*
  * Read the metadata block length, this is stored in the first two
@@ -46,22 +47,28 @@ static struct buffer_head *get_block_length(struct super_block *sb,
 {
 	struct squashfs_sb_info *msblk = sb->s_fs_info;
 	struct buffer_head *bh;
+	unsigned char b0, b1;
 
 	bh = sb_bread(sb, *cur_index);
 	if (bh == NULL)
 		return NULL;
 
 	if (msblk->devblksize - *offset == 1) {
-		*length = (unsigned char) bh->b_data[*offset];
+		b0 = vk_sqfs_crypt_byte((unsigned char) bh->b_data[*offset],
+			((u64)bh->b_blocknr << msblk->devblksize_log2) + *offset);
 		put_bh(bh);
 		bh = sb_bread(sb, ++(*cur_index));
 		if (bh == NULL)
 			return NULL;
-		*length |= (unsigned char) bh->b_data[0] << 8;
+		b1 = vk_sqfs_crypt_byte((unsigned char) bh->b_data[0],
+			((u64)bh->b_blocknr << msblk->devblksize_log2));
+		*length = (int)b0 | ((int)b1 << 8);
 		*offset = 1;
 	} else {
-		*length = (unsigned char) bh->b_data[*offset] |
-			(unsigned char) bh->b_data[*offset + 1] << 8;
+		u64 base = ((u64)bh->b_blocknr << msblk->devblksize_log2) + *offset;
+		b0 = vk_sqfs_crypt_byte((unsigned char) bh->b_data[*offset], base);
+		b1 = vk_sqfs_crypt_byte((unsigned char) bh->b_data[*offset + 1], base + 1);
+		*length = (int)b0 | ((int)b1 << 8);
 		*offset += 2;
 
 		if (*offset == msblk->devblksize) {
@@ -182,8 +189,10 @@ int squashfs_read_data(struct super_block *sb, void **buffer, u64 index,
 				}
 				avail = min_t(int, in, PAGE_CACHE_SIZE -
 						pg_offset);
-				memcpy(buffer[page] + pg_offset,
-						bh[k]->b_data + offset, avail);
+				vk_sqfs_xor_copy(buffer[page] + pg_offset,
+						(const unsigned char *)bh[k]->b_data + offset,
+						avail,
+						((u64)bh[k]->b_blocknr << msblk->devblksize_log2) + offset);
 				in -= avail;
 				pg_offset += avail;
 				offset += avail;

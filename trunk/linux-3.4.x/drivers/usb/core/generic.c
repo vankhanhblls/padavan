@@ -40,11 +40,28 @@ static int is_activesync(struct usb_interface_descriptor *desc)
 		&& desc->bInterfaceProtocol == 1;
 }
 
+static int is_mbim_interface(struct usb_interface_descriptor *desc)
+{
+	return desc->bInterfaceClass == USB_CLASS_COMM
+		&& desc->bInterfaceSubClass == 0x0e;
+}
+
+/* Modern 4G/5G M.2 WWAN cards (Dell DW5821e/T77W968, Foxconn, Quectel, Sierra, Fibocom)
+ * expose QMI/ECM on config #1 and MBIM on config #2. On Padavan (which uses uqmi/ECM/NCM
+ * and has no umbim daemon), preferring MBIM breaks WAN connectivity! */
+static int is_wwan_prefer_non_mbim(struct usb_device *udev)
+{
+	u16 vid = le16_to_cpu(udev->descriptor.idVendor);
+	return (vid == 0x413c || vid == 0x0489 || vid == 0x2c7c ||
+		vid == 0x1199 || vid == 0x2cb7 || vid == 0x2dee || vid == 0x1e0e);
+}
+
 int usb_choose_configuration(struct usb_device *udev)
 {
 	int i;
 	int num_configs;
 	int insufficient_power = 0;
+	int avoid_mbim = is_wwan_prefer_non_mbim(udev);
 	struct usb_host_config *c, *best;
 
 	best = NULL;
@@ -119,7 +136,14 @@ int usb_choose_configuration(struct usb_device *udev)
 		/* From the remaining configs, choose the first one whose
 		 * first interface is for a non-vendor-specific class.
 		 * Reason: Linux is more likely to have a class driver
-		 * than a vendor-specific driver. */
+		 * than a vendor-specific driver.
+		 * Exception: For multi-config 4G/5G WWAN cards (DW5821e, Foxconn,
+		 * Quectel, Sierra, Fibocom), skip MBIM-only config so QMI/ECM/AT works! */
+		else if (avoid_mbim && num_configs > 1 && desc && is_mbim_interface(desc)) {
+			if (!best)
+				best = c;
+			continue;
+		}
 		else if (udev->descriptor.bDeviceClass !=
 						USB_CLASS_VENDOR_SPEC &&
 				(desc && desc->bInterfaceClass !=

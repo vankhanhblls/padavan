@@ -186,7 +186,7 @@ struct nvram_pair router_defaults[] = {
 	{ "wl_mrate", "2" },			/* Mcast Rate */
 	{ "wl_crypto", "aes" },			/* WPA data encryption */
 	{ "wl_wpa_psk", DEF_WLAN_5G_PSK },			/* WPA pre-shared key */
-	{ "wl_wpa_gtk_rekey", "3600" },		/* GTK rotation interval */
+	{ "wl_wpa_gtk_rekey", "86400" },		/* GTK rotation interval (24h to avoid hourly mobile Wi-Fi stutter) */
 	{ "wl_radius_ipaddr", ""},		/* RADIUS server IP address */
 	{ "wl_radius_port", "1812" },		/* RADIUS server UDP port */
 	{ "wl_radius_key", "" },		/* RADIUS shared secret */
@@ -296,7 +296,7 @@ struct nvram_pair router_defaults[] = {
 	{ "rt_auth_mode", "open" },
 	{ "rt_crypto", "aes" },
 	{ "rt_wpa_psk", DEF_WLAN_2G_PSK },
-	{ "rt_wpa_gtk_rekey", "3600" },
+	{ "rt_wpa_gtk_rekey", "86400" },
 	{ "rt_key", "1" },
 	{ "rt_key_type", "0" } ,
 	{ "rt_key1", "" },
@@ -636,10 +636,10 @@ struct nvram_pair router_defaults[] = {
 
 	{ "modem_rule", "0" },
 	{ "modem_prio", "1" },
-	{ "modem_type", "0" },
-	{ "modem_country", "" },
-	{ "modem_isp", "" },
-	{ "modem_apn", "" },
+	{ "modem_type", "3" },
+	{ "modem_country", "VN" },
+	{ "modem_isp", "Viettel 4G/5G" },
+	{ "modem_apn", "v-internet" },
 	{ "modem_dialnum", "" },
 	{ "modem_user", "" },
 	{ "modem_pass", "" },
@@ -647,7 +647,7 @@ struct nvram_pair router_defaults[] = {
 	{ "modem_dnsa", "1" },
 	{ "modem_node", "0" },
 	{ "modem_nets", "0" },
-	{ "modem_zcd", "0" },
+	{ "modem_zcd", "2" },
 	{ "modem_cmd", "" },
 	{ "modem_mtu", "1500" },
 

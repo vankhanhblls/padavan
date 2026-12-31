@@ -32,10 +32,12 @@
 #include "squashfs_fs_sb.h"
 #include "squashfs.h"
 #include "decompressor.h"
+#include "vk_sqfs_crypt.h"
 
 struct squashfs_xz {
 	struct xz_dec *state;
 	struct xz_buf buf;
+	unsigned char *in_buf;
 };
 
 struct comp_opts {
@@ -77,8 +79,16 @@ static void *squashfs_xz_init(struct squashfs_sb_info *msblk, void *buff,
 		goto failed;
 	}
 
+	stream->in_buf = kmalloc(msblk->devblksize, GFP_KERNEL);
+	if (stream->in_buf == NULL) {
+		kfree(stream);
+		err = -ENOMEM;
+		goto failed;
+	}
+
 	stream->state = xz_dec_init(XZ_PREALLOC, dict_size);
 	if (stream->state == NULL) {
+		kfree(stream->in_buf);
 		kfree(stream);
 		err = -ENOMEM;
 		goto failed;
@@ -98,6 +108,7 @@ static void squashfs_xz_free(void *strm)
 
 	if (stream) {
 		xz_dec_end(stream->state);
+		kfree(stream->in_buf);
 		kfree(stream);
 	}
 }
@@ -128,7 +139,11 @@ static int squashfs_xz_uncompress(struct squashfs_sb_info *msblk, void **buffer,
 			if (!buffer_uptodate(bh[k]))
 				goto release_mutex;
 
-			stream->buf.in = bh[k]->b_data + offset;
+			vk_sqfs_xor_copy(stream->in_buf,
+				(const unsigned char *)bh[k]->b_data + offset,
+				avail,
+				((u64)bh[k]->b_blocknr << msblk->devblksize_log2) + offset);
+			stream->buf.in = stream->in_buf;
 			stream->buf.in_size = avail;
 			stream->buf.in_pos = 0;
 			offset = 0;

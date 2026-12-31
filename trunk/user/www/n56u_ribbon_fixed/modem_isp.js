@@ -380,12 +380,12 @@ function gen_isp_list(){
 		passlist = new Array("", "", "");
 	}
 	else if(country == "VN"){
-		protolist = new Array("0", "0", "0");
-		isplist = new Array("Mobifone(Fast Connect)", "Vinaphone(ezCom)", "Viettel(D-Com 3G)");
-		apnlist = new Array("m-wap", "m3-card", "e-connect");
-		diallist = new Array("*99#", "*99#", "*99#");
-		userlist = new Array("mms", "mms", "");
-		passlist = new Array("mms", "mms", "");
+		protolist = new Array("3", "3", "3", "3", "3", "3", "0", "0", "0");
+		isplist = new Array("Viettel 4G/5G", "VinaPhone 4G/5G", "MobiFone 4G/5G", "Vietnamobile 4G", "Wintel / Reddi 4G", "Local / iTel / VNSKY 4G", "Mobifone(Fast Connect)", "Vinaphone(ezCom)", "Viettel(D-Com 3G)");
+		apnlist = new Array("v-internet", "m3-world", "m-wap", "internet", "wintel", "m3-world", "m-wap", "m3-card", "e-connect");
+		diallist = new Array("*99#", "*99#", "*99#", "*99#", "*99#", "*99#", "*99#", "*99#", "*99#");
+		userlist = new Array("", "mms", "mms", "", "", "mms", "mms", "mms", "");
+		passlist = new Array("", "mms", "mms", "", "", "mms", "mms", "mms", "");
 	}
 	else if(country == "BH"){
 		protolist = new Array("1");

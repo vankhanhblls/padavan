@@ -165,11 +165,13 @@ function loadSMS() {
 		for (var i = 0; i < msgs.length; i++) {
 			var s = msgs[i];
 			var idxs = JSON.stringify(s.indices || [s.index]);
+			var stg = s.storage || '';
+			var stgBadge = stg ? (' <span class="vk-small">[' + escHtml(stg) + ']</span>') : '';
 			html += '<div class="vk-sms-item">' +
 				'<div style="display:flex;justify-content:space-between;">' +
-					'<span><b>' + escHtml(s.sender || 'Không rõ') + '</b>' + (s.unread ? ' <span class="vk-badge vk-proto">MỚI</span>' : '') + '</span>' +
+					'<span><b>' + escHtml(s.sender || 'Không rõ') + '</b>' + (s.unread ? ' <span class="vk-badge vk-proto">MỚI</span>' : '') + stgBadge + '</span>' +
 					'<span><span class="vk-small">' + escHtml(s.timestamp || '') + '</span> ' +
-					'<button type="button" class="btn btn-mini btn-danger" onclick=\'deleteSMS(' + idxs + ',false)\'>Xóa</button></span>' +
+					'<button type="button" class="btn btn-mini btn-danger" onclick=\'deleteSMS(' + idxs + ',false,"' + escHtml(stg) + '")\'>Xóa</button></span>' +
 				'</div>' +
 				'<div style="margin-top:4px;white-space:pre-wrap;word-break:break-word;">' + escHtml(s.text) + '</div>' +
 			'</div>';
@@ -191,12 +193,50 @@ function sendSMSNow() {
 	});
 }
 
-function deleteSMS(indices, all) {
-	if (all && !confirm('Xóa toàn bộ tin nhắn SMS trên SIM?')) return;
+function deleteSMS(indices, all, storage) {
+	if (all && !confirm('Xóa toàn bộ tin nhắn SMS trên SIM và Modem?')) return;
 	var selPort = $j('#modem_port_sel').val() || '';
-	apiPost({ action: 'sms_delete', port: selPort, sms_indices: indices, delete_all: !!all }, function(res) {
+	apiPost({ action: 'sms_delete', port: selPort, sms_storage: storage || '', sms_indices: indices, delete_all: !!all }, function(res) {
 		if (!res || !res.ok) { showToast((res && res.error) ? res.error : 'Xóa SMS lỗi', true); return; }
 		showToast('Đã xóa SMS.', false);
+		loadSMS();
+	});
+}
+
+function runFixUSB() {
+	$j('#btn_fix_usb').prop('disabled', true).text('Đang Fix USB...');
+	$j('#fix_diag_box').show().val('Đang tắt xung đột usb-modeswitch, nạp driver WWAN (DW5821e/Quectel/Sierra/Fibocom/Foxconn), khôi phục cổng USB và khởi động lại WAN...');
+	showToast('Đang chạy Fix USB 4G/5G...', false);
+	apiPost({ action: 'fix_usb' }, function(res) {
+		$j('#btn_fix_usb').prop('disabled', false).text('Fix USB 4G/5G');
+		if (!res || !res.ok) {
+			var errMsg = (res && res.error) ? res.error : 'Fix USB gặp lỗi';
+			$j('#fix_diag_box').show().val((res && res.report) ? res.report : ('LỖI: ' + errMsg));
+			showToast(errMsg, true);
+			return;
+		}
+		$j('#fix_diag_box').show().val(res.report || 'Hoàn tất Fix USB!');
+		showToast('Fix USB hoàn tất! Đang quét lại sóng modem...', false);
+		setTimeout(loadModemStatus, 1500);
+	});
+}
+
+function runFixSMS() {
+	var selPort = $j('#modem_port_sel').val() || '';
+	$j('#btn_fix_sms').prop('disabled', true).text('Đang Fix SMS...');
+	$j('#fix_diag_box').show().val('Đang dò cổng AT chuẩn SMS, cấu hình bộ nhớ ME/SM/MT, bật CNMI & PDU Tiếng Việt cho mọi loại card...');
+	showToast('Đang chạy Fix SMS cho card 4G/5G...', false);
+	apiPost({ action: 'fix_sms', port: selPort }, function(res) {
+		$j('#btn_fix_sms').prop('disabled', false).text('Fix SMS');
+		if (!res || !res.ok) {
+			var errMsg = (res && res.error) ? res.error : 'Fix SMS gặp lỗi';
+			$j('#fix_diag_box').show().val((res && res.report) ? res.report : ('LỖI: ' + errMsg));
+			showToast(errMsg, true);
+			return;
+		}
+		$j('#fix_diag_box').show().val(res.report || 'Hoàn tất Fix SMS!');
+		showToast('Fix SMS thành công! Đang tải lại hộp thư SMS...', false);
+		loadModemStatus();
 		loadSMS();
 	});
 }
@@ -375,9 +415,11 @@ function vkModemBoot() {
 									Cổng AT:
 									<select id="modem_port_sel" style="width:130px;height:26px;margin:0 4px;" onchange="loadModemStatus()"></select>
 									<button type="button" class="btn btn-mini btn-info" onclick="loadModemStatus()">Quét sóng</button>
+									<button type="button" class="btn btn-mini btn-warning" id="btn_fix_usb" onclick="runFixUSB()" style="margin-left:4px;">Fix USB 4G/5G</button>
 								</div>
 							</div>
 							<div id="modem_metrics" class="vk-metric-grid"></div>
+							<textarea id="fix_diag_box" rows="6" style="display:none;width:98%;margin-top:8px;font-family:monospace;font-size:11px;background:#1e1e1e;color:#d4d4d4;padding:6px;" readonly></textarea>
 						</div>
 
 						<div class="vk-card">
@@ -399,11 +441,12 @@ function vkModemBoot() {
 						</div>
 
 						<div class="vk-card">
-							<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-								<b>Quản lý tin nhắn SMS (Hỗ trợ Tiếng Việt có dấu)</b>
+							<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+								<b>Quản lý tin nhắn SMS (Hỗ trợ Tiếng Việt có dấu &amp; mọi dòng card 4G/5G)</b>
 								<div>
-									<button type="button" class="btn btn-mini btn-info" onclick="loadSMS()">Đọc hộp thư SMS</button>
-									<button type="button" class="btn btn-mini btn-danger" onclick="deleteSMS([], true)">Xóa hết SMS</button>
+									<button type="button" class="btn btn-mini btn-warning" id="btn_fix_sms" onclick="runFixSMS()">Fix SMS</button>
+									<button type="button" class="btn btn-mini btn-info" onclick="loadSMS()" style="margin-left:4px;">Đọc hộp thư SMS</button>
+									<button type="button" class="btn btn-mini btn-danger" onclick="deleteSMS([], true, '')" style="margin-left:4px;">Xóa hết SMS</button>
 								</div>
 							</div>
 							<div style="margin-bottom:8px;">

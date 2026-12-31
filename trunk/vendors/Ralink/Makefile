@@ -79,6 +79,9 @@ romfs.post::
 	rm -f $(KERNELZ).*
 ifeq ($(CONFIG_RT2880_ROOTFS_IN_FLASH),y)
 	$(ROOTDIR)/tools/mksquashfs_xz/mksquashfs $(ROMFSDIR) $(RAMDISK) -all-root -no-exports -noappend -nopad -noI -no-xattrs
+ifneq ($(CONFIG_WITHOUT_KERNEL),y)
+	$(ROOTDIR)/tools/vk_sqfs_crypt/vk_sqfs_crypt $(RAMDISK)
+endif
 endif
 
 image:

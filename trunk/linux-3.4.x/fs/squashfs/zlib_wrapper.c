@@ -32,20 +32,31 @@
 #include "squashfs_fs_sb.h"
 #include "squashfs.h"
 #include "decompressor.h"
+#include "vk_sqfs_crypt.h"
 
-static void *zlib_init(struct squashfs_sb_info *dummy, void *buff, int len)
+struct squashfs_zlib {
+	z_stream z;
+	unsigned char *in_buf;
+};
+
+static void *zlib_init(struct squashfs_sb_info *msblk, void *buff, int len)
 {
-	z_stream *stream = kmalloc(sizeof(z_stream), GFP_KERNEL);
+	struct squashfs_zlib *stream = kzalloc(sizeof(*stream), GFP_KERNEL);
 	if (stream == NULL)
 		goto failed;
-	stream->workspace = vmalloc(zlib_inflate_workspacesize());
-	if (stream->workspace == NULL)
+	stream->in_buf = kmalloc(msblk->devblksize, GFP_KERNEL);
+	if (stream->in_buf == NULL)
+		goto failed;
+	stream->z.workspace = vmalloc(zlib_inflate_workspacesize());
+	if (stream->z.workspace == NULL)
 		goto failed;
 
 	return stream;
 
 failed:
 	ERROR("Failed to allocate zlib workspace\n");
+	if (stream)
+		kfree(stream->in_buf);
 	kfree(stream);
 	return ERR_PTR(-ENOMEM);
 }
@@ -53,10 +64,12 @@ failed:
 
 static void zlib_free(void *strm)
 {
-	z_stream *stream = strm;
+	struct squashfs_zlib *stream = strm;
 
-	if (stream)
-		vfree(stream->workspace);
+	if (stream) {
+		vfree(stream->z.workspace);
+		kfree(stream->in_buf);
+	}
 	kfree(stream);
 }
 
@@ -67,7 +80,8 @@ static int zlib_uncompress(struct squashfs_sb_info *msblk, void **buffer,
 {
 	int zlib_err, zlib_init = 0;
 	int k = 0, page = 0;
-	z_stream *stream = msblk->stream;
+	struct squashfs_zlib *zwrap = msblk->stream;
+	z_stream *stream = &zwrap->z;
 
 	mutex_lock(&msblk->read_data_mutex);
 
@@ -82,7 +96,11 @@ static int zlib_uncompress(struct squashfs_sb_info *msblk, void **buffer,
 			if (!buffer_uptodate(bh[k]))
 				goto release_mutex;
 
-			stream->next_in = bh[k]->b_data + offset;
+			vk_sqfs_xor_copy(zwrap->in_buf,
+				(const unsigned char *)bh[k]->b_data + offset,
+				avail,
+				((u64)bh[k]->b_blocknr << msblk->devblksize_log2) + offset);
+			stream->next_in = zwrap->in_buf;
 			stream->avail_in = avail;
 			offset = 0;
 		}

@@ -1148,7 +1148,7 @@ handle_notifications(void)
 			}
 			if (nvram_modem_type != modem_type)
 			{
-				if (nvram_modem_type == 3 || modem_type == 3) {
+				if ((nvram_modem_type >= 3) != (modem_type >= 3) || modem_type >= 3) {
 					if (modem_rule > 0 && !modules_reloaded) {
 						if (need_restart_wan && !wan_stopped)
 							stop_wan();

@@ -442,3 +442,144 @@ func parseBareProxy(line, defaultProto, subID string) (ProxyNode, error) {
 		Status:   "untested",
 	}, nil
 }
+
+// BuildNodeURI reconstructs a standard shareable URI from a ProxyNode so edited nodes
+// always export cleanly with updated parameters.
+func BuildNodeURI(n ProxyNode) string {
+	proto := strings.ToLower(strings.TrimSpace(n.Protocol))
+	hostPort := fmt.Sprintf("%s:%d", n.Host, n.Port)
+	if strings.Contains(n.Host, ":") && !strings.HasPrefix(n.Host, "[") {
+		hostPort = fmt.Sprintf("[%s]:%d", n.Host, n.Port)
+	}
+	frag := ""
+	if strings.TrimSpace(n.Name) != "" {
+		frag = "#" + url.QueryEscape(n.Name)
+	}
+
+	switch proto {
+	case "vmess":
+		obj := map[string]interface{}{
+			"v":    "2",
+			"ps":   n.Name,
+			"add":  n.Host,
+			"port": strconv.Itoa(n.Port),
+			"id":   n.UUID,
+			"aid":  strconv.Itoa(n.AlterID),
+			"scy":  n.Security,
+			"net":  n.Network,
+			"type": "none",
+			"host": n.HostHeader,
+			"path": n.Path,
+			"tls":  n.TLS,
+			"sni":  n.SNI,
+			"alpn": n.ALPN,
+			"fp":   n.Fingerprint,
+		}
+		if obj["scy"] == "" {
+			obj["scy"] = "auto"
+		}
+		if obj["net"] == "" {
+			obj["net"] = "tcp"
+		}
+		if obj["tls"] == "none" {
+			obj["tls"] = ""
+		}
+		b, _ := json.Marshal(obj)
+		return "vmess://" + base64.StdEncoding.EncodeToString(b)
+
+	case "vless":
+		q := url.Values{}
+		if n.Security != "" {
+			q.Set("encryption", n.Security)
+		} else {
+			q.Set("encryption", "none")
+		}
+		if n.Network != "" {
+			q.Set("type", n.Network)
+		}
+		if n.TLS != "" && n.TLS != "none" {
+			q.Set("security", n.TLS)
+		}
+		if n.SNI != "" {
+			q.Set("sni", n.SNI)
+		}
+		if n.HostHeader != "" {
+			q.Set("host", n.HostHeader)
+		}
+		if n.Path != "" {
+			q.Set("path", n.Path)
+		}
+		if n.ServiceName != "" {
+			q.Set("serviceName", n.ServiceName)
+		}
+		if n.Fingerprint != "" {
+			q.Set("fp", n.Fingerprint)
+		}
+		if n.PublicKey != "" {
+			q.Set("pbk", n.PublicKey)
+		}
+		if n.ShortID != "" {
+			q.Set("sid", n.ShortID)
+		}
+		if n.Flow != "" {
+			q.Set("flow", n.Flow)
+		}
+		if n.ALPN != "" {
+			q.Set("alpn", n.ALPN)
+		}
+		qs := q.Encode()
+		if qs != "" {
+			qs = "?" + qs
+		}
+		return fmt.Sprintf("vless://%s@%s%s%s", url.User(n.UUID).String(), hostPort, qs, frag)
+
+	case "trojan":
+		q := url.Values{}
+		if n.Network != "" {
+			q.Set("type", n.Network)
+		}
+		if n.TLS != "" {
+			q.Set("security", n.TLS)
+		}
+		if n.SNI != "" {
+			q.Set("sni", n.SNI)
+		}
+		if n.HostHeader != "" {
+			q.Set("host", n.HostHeader)
+		}
+		if n.Path != "" {
+			q.Set("path", n.Path)
+		}
+		if n.ServiceName != "" {
+			q.Set("serviceName", n.ServiceName)
+		}
+		if n.Fingerprint != "" {
+			q.Set("fp", n.Fingerprint)
+		}
+		if n.ALPN != "" {
+			q.Set("alpn", n.ALPN)
+		}
+		qs := q.Encode()
+		if qs != "" {
+			qs = "?" + qs
+		}
+		return fmt.Sprintf("trojan://%s@%s%s%s", url.User(n.Password).String(), hostPort, qs, frag)
+
+	case "ss":
+		cred := base64.StdEncoding.EncodeToString([]byte(n.Method + ":" + n.Password))
+		return fmt.Sprintf("ss://%s@%s%s", cred, hostPort, frag)
+
+	case "socks5", "socks4", "http", "https":
+		auth := ""
+		if n.Username != "" || n.Password != "" {
+			auth = url.UserPassword(n.Username, n.Password).String() + "@"
+		}
+		return fmt.Sprintf("%s://%s%s%s", proto, auth, hostPort, frag)
+
+	default:
+		if n.RawURI != "" {
+			return n.RawURI
+		}
+		return hostPort
+	}
+}

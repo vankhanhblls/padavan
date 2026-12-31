@@ -21,17 +21,39 @@ func tuneSystemForProxy() {
 	sysctls := map[string]string{
 		"/proc/sys/net/netfilter/nf_conntrack_max":                     "65536",
 		"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established": "1800",
-		"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_time_wait":   "30",
+		"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_time_wait":   "20",
+		"/proc/sys/net/netfilter/nf_conntrack_udp_timeout":             "30",
+		"/proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream":      "90",
 		"/proc/sys/net/core/rmem_max":                                  "2097152",
 		"/proc/sys/net/core/wmem_max":                                  "2097152",
+		"/proc/sys/net/core/netdev_max_backlog":                        "2048",
+		"/proc/sys/net/core/somaxconn":                                 "1024",
 		"/proc/sys/net/ipv4/tcp_tw_reuse":                              "1",
-		"/proc/sys/net/ipv4/tcp_fin_timeout":                           "15",
-		"/proc/sys/net/ipv4/tcp_keepalive_time":                        "60",
+		"/proc/sys/net/ipv4/tcp_fin_timeout":                           "10",
+		"/proc/sys/net/ipv4/tcp_keepalive_time":                        "30",
+		"/proc/sys/net/ipv4/tcp_keepalive_intvl":                       "10",
+		"/proc/sys/net/ipv4/tcp_keepalive_probes":                      "3",
+		"/proc/sys/net/ipv4/tcp_slow_start_after_idle":                 "0",
+		"/proc/sys/net/ipv4/tcp_mtu_probing":                           "1",
+		"/proc/sys/net/ipv4/tcp_notsent_lowat":                         "16384",
 		"/proc/sys/fs/file-max":                                        "65535",
 	}
 	for p, v := range sysctls {
 		_ = os.WriteFile(p, []byte(v+"\n"), 0644)
 	}
+}
+
+// addFastBlockRule uses REJECT (instant ICMP port-unreachable / TCP RST) when supported so
+// Wi-Fi mobile devices immediately fall back from QUIC/DoQ/IPv6 to TCP/IPv4 instead of stalling 2-5s!
+func addFastBlockRule(tool string, args []string, rejectWith string) {
+	if rejectWith != "" {
+		rejArgs := append(append([]string{}, args...), "-j", "REJECT", "--reject-with", rejectWith)
+		if runCmd(tool, rejArgs...) == nil {
+			return
+		}
+	}
+	dropArgs := append(append([]string{}, args...), "-j", "DROP")
+	_ = runCmd(tool, dropArgs...)
 }
 
 func getRouterLANInfo() (ip string, subnet string, br0MAC string) {
@@ -61,7 +83,7 @@ func getRouterLANInfo() (ip string, subnet string, br0MAC string) {
 
 func ensureKernelModules() {
 	for _, mod := range []string{
-		"ipt_REDIRECT", "xt_REDIRECT",
+		"ipt_REDIRECT", "xt_REDIRECT", "ipt_REJECT", "ip6t_REJECT", "xt_TCPMSS",
 		"iptable_mangle", "nf_tproxy_core", "xt_TPROXY", "xt_socket",
 		"ebtables", "ebtable_filter", "ebt_ip", "ebt_arp",
 	} {
@@ -229,10 +251,10 @@ func (s *AppState) applyFirewallLocked() error {
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "-m", "multiport", "--dports", "80,443,22,23,7681,18443", "-j", "DROP")
 			}
 
-			// 2. Per-device WebRTC Leak Protection
+			// 2. Per-device WebRTC Leak Protection (fast REJECT prevents 2-4s browser/app stall on Wi-Fi)
 			if dev.BlockWebRTC || s.cfg.GlobalBlockWebRTC {
-				_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309,443", "-j", "DROP")
-				_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309", "-j", "DROP")
+				addFastBlockRule("iptables", []string{"-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309,443"}, "icmp-port-unreachable")
+				addFastBlockRule("iptables", []string{"-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309"}, "tcp-reset")
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-m", "multiport", "--dports", "1900,5353", "-j", "DROP")
 			}
 
@@ -255,17 +277,20 @@ func (s *AppState) applyFirewallLocked() error {
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "DROP")
 				if ip6OK {
-					_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", mac, "-j", "DROP")
+					addFastBlockRule("ip6tables", []string{"-t", "filter", "-A", fwd6New, "-m", "mac", "--mac-source", mac}, "icmp6-adm-prohibited")
 					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "-j", "DROP")
 					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "53", "-j", "DROP")
 					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "853", "-j", "DROP")
 				}
+				// Always fast-reject QUIC (UDP 443) & DoQ (UDP 853) BEFORE Kill-Switch DROP so iOS/Android
+				// immediately switch to TCP HTTPS in <1ms instead of freezing 3-5 seconds on Wi-Fi!
+				addFastBlockRule("iptables", []string{"-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-m", "multiport", "--dports", "443,853", "!", "-o", "br0"}, "icmp-port-unreachable")
 				if dev.KillSwitch {
 					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "!", "-o", "br0", "-j", "DROP")
 				} else {
-					// Even if Kill-Switch unchecked, never allow direct UDP/53, QUIC/443, DoT/853 leak!
-					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "-m", "multiport", "--dports", "53,443,853", "!", "-o", "br0", "-j", "DROP")
-					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "853", "!", "-o", "br0", "-j", "DROP")
+					// Even if Kill-Switch unchecked, never allow direct UDP/53, DoT/853 leak!
+					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "udp", "--dport", "53", "!", "-o", "br0", "-j", "DROP")
+					addFastBlockRule("iptables", []string{"-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-p", "tcp", "--dport", "853", "!", "-o", "br0"}, "tcp-reset")
 					// Keep this device independent of DefaultMode catch-all rules below
 					_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-m", "mac", "--mac-source", mac, "-j", "RETURN")
 				}
@@ -309,9 +334,11 @@ func (s *AppState) applyFirewallLocked() error {
 				_ = runCmd("iptables", "-t", "nat", "-A", natNew, "-p", "tcp", "-j", "REDIRECT", "--to-ports", fmt.Sprintf("%d", DefaultRedir))
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-p", "udp", "--dport", "53", "-j", "DROP")
 				_ = runCmd("iptables", "-t", "filter", "-A", inNew, "-p", "tcp", "--dport", "53", "-j", "DROP")
+				// Fast-reject QUIC (UDP 443) & DoQ (UDP 853) so Wi-Fi devices never freeze waiting for HTTP/3 timeout!
+				addFastBlockRule("iptables", []string{"-t", "filter", "-A", fwdNew, "-p", "udp", "-m", "multiport", "--dports", "443,853", "!", "-o", "br0"}, "icmp-port-unreachable")
 				_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "!", "-o", "br0", "-j", "DROP")
 				if ip6OK {
-					_ = runCmd("ip6tables", "-t", "filter", "-A", fwd6New, "-j", "DROP")
+					addFastBlockRule("ip6tables", []string{"-t", "filter", "-A", fwd6New}, "icmp6-adm-prohibited")
 					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "udp", "--dport", "53", "-j", "DROP")
 					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "tcp", "--dport", "53", "-j", "DROP")
 					_ = runCmd("ip6tables", "-t", "filter", "-A", in6New, "-p", "tcp", "--dport", "853", "-j", "DROP")
@@ -389,7 +416,12 @@ func (s *AppState) applyFirewallLocked() error {
 	_ = runCmd("iptables", "-t", "filter", "-I", "INPUT", "1", "-i", "br0", "-j", inNew)
 	_ = runCmd("iptables", "-t", "nat", "-I", "PREROUTING", "1", "-i", "br0", "-j", natNew)
 	if mangleOK {
-		_ = runCmd("iptables", "-t", "mangle", "-I", "PREROUTING", "1", "-i", "br0", "-j", mangleNew)
+		// Only send UDP packets into TPROXY mangle chain so high-rate Wi-Fi TCP packets bypass per-packet mangle overhead!
+		_ = runCmd("iptables", "-t", "mangle", "-I", "PREROUTING", "1", "-i", "br0", "-p", "udp", "-j", mangleNew)
+		// Clamp TCP MSS to PMTU on outbound WAN traffic to prevent Wi-Fi/4G VPN MTU fragmentation stalls
+		if runCmd("iptables", "-t", "mangle", "-C", "POSTROUTING", "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu") != nil {
+			_ = runCmd("iptables", "-t", "mangle", "-I", "POSTROUTING", "1", "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--clamp-mss-to-pmtu")
+		}
 	}
 	if ip6OK {
 		_ = runCmd("ip6tables", "-t", "filter", "-I", "FORWARD", "1", "-i", "br0", "-j", fwd6New)
@@ -423,6 +455,8 @@ func (s *AppState) applyFirewallLocked() error {
 		_ = runCmd("iptables", "-t", "filter", "-X", oldIn)
 
 		if mangleOK {
+			for runCmd("iptables", "-t", "mangle", "-D", "PREROUTING", "-i", "br0", "-p", "udp", "-j", oldMangle) == nil {
+			}
 			for runCmd("iptables", "-t", "mangle", "-D", "PREROUTING", "-i", "br0", "-j", oldMangle) == nil {
 			}
 			_ = runCmd("iptables", "-t", "mangle", "-F", oldMangle)
@@ -450,13 +484,17 @@ func (s *AppState) applyFirewallLocked() error {
 
 	s.activeFWTag = newTag
 
-	// Wi-Fi driver-level AP Isolation
+	// Wi-Fi driver-level AP Isolation: ONLY invoke iwpriv when state actually changes
+	// to avoid micro-stutters on MTK Wi-Fi TX queues during firewall refreshes!
 	apIsoVal := "0"
 	if s.cfg.Enabled && !meshIsNode && (s.cfg.GlobalAPIsolation || hasAnyIsolated) {
 		apIsoVal = "1"
 	}
-	_ = runCmd("iwpriv", "ra0", "set", "NoForwarding="+apIsoVal)
-	_ = runCmd("iwpriv", "rai0", "set", "NoForwarding="+apIsoVal)
+	if s.lastAPIsoVal != apIsoVal {
+		_ = runCmd("iwpriv", "ra0", "set", "NoForwarding="+apIsoVal)
+		_ = runCmd("iwpriv", "rai0", "set", "NoForwarding="+apIsoVal)
+		s.lastAPIsoVal = apIsoVal
+	}
 
 	return nil
 }
@@ -471,6 +509,8 @@ func clearAllVKFirewall() {
 		in6C := "VKPROXY_IN6_" + tag
 		isoC := "VKPROXY_ISO_" + tag
 		for runCmd("iptables", "-t", "nat", "-D", "PREROUTING", "-i", "br0", "-j", natC) == nil {
+		}
+		for runCmd("iptables", "-t", "mangle", "-D", "PREROUTING", "-i", "br0", "-p", "udp", "-j", mangleC) == nil {
 		}
 		for runCmd("iptables", "-t", "mangle", "-D", "PREROUTING", "-i", "br0", "-j", mangleC) == nil {
 		}
