@@ -335,6 +335,11 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 
 		appState.mu.Lock()
 		appState.cfg = newCfg
+		for i := range appState.cfg.Devices {
+			if appState.cfg.Devices[i].Mode == "proxy" && appState.cfg.Devices[i].Slot <= 0 {
+				appState.cfg.Devices[i].Slot = appState.allocateSlotLocked(appState.cfg.Devices[i].MAC)
+			}
+		}
 		_ = saveConfig(appState.cfg)
 		if appState.cfg.Enabled && appState.cfg.Mesh.Role != "node" {
 			appState.dnsMgr.SyncFromConfig(appState.cfg)
@@ -342,6 +347,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		} else {
 			clearAllVKFirewall()
 			appState.activeFWTag = ""
+			appState.lastAPIsoVal = "0"
 			appState.dnsMgr.StopAll()
 			_ = exec.Command("killall", "xray").Run()
 			appState.xrayRunning = false
@@ -619,6 +625,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		} else {
 			clearAllVKFirewall()
 			appState.activeFWTag = ""
+			appState.lastAPIsoVal = "0"
 			if appState.dnsMgr != nil {
 				appState.dnsMgr.StopAll()
 			}
@@ -717,23 +724,32 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		})
 
 	case "mesh_state":
+		lanIP, _, _ := getRouterLANInfo()
 		appState.mu.Lock()
 		mc := appState.cfg.Mesh
-		peers := getSortedMeshPeersLocked()
+		masterClients, peers, allClients := appState.buildMeshTopologyLocked()
 		linked := appState.meshLinked
 		lastErr := appState.meshLastErr
 		appState.mu.Unlock()
 		bhSSID, _ := deriveBackhaulCreds(mc.MeshKey)
+		masterName := "Bộ phát chính (Master)"
+		if mc.Role == "master" && strings.TrimSpace(mc.NodeName) != "" {
+			masterName = strings.TrimSpace(mc.NodeName) + " (Chính)"
+		}
 		writeJSON(w, map[string]interface{}{
-			"ok":            true,
-			"rom_version":   MeshROMVersion,
-			"local_mac":     getLocalRouterMAC(),
-			"backhaul_ssid": bhSSID,
-			"mesh":          mc,
-			"peers":         peers,
-			"linked":        linked,
-			"last_error":    lastErr,
-			"router_time":   time.Now().Format("02/01/2006 15:04:05"),
+			"ok":             true,
+			"rom_version":    MeshROMVersion,
+			"local_mac":      getLocalRouterMAC(),
+			"local_ip":       lanIP,
+			"master_name":    masterName,
+			"backhaul_ssid":  bhSSID,
+			"mesh":           mc,
+			"peers":          peers,
+			"master_clients": masterClients,
+			"all_clients":    allClients,
+			"linked":         linked,
+			"last_error":     lastErr,
+			"router_time":    time.Now().Format("02/01/2006 15:04:05"),
 		})
 
 	case "mesh_save":

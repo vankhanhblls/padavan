@@ -10,10 +10,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+)
+
+var (
+	reMacAddr  = regexp.MustCompile(`(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}`)
+	reNegRSSI  = regexp.MustCompile(`-(\d{2})\b`)
 )
 
 // VanKhanh Proprietary Mesh (VK-Mesh)
@@ -64,14 +72,277 @@ type MeshWiFiSync struct {
 }
 
 type MeshPacket struct {
-	ROMMagic   string        `json:"rom_magic"`
-	ROMVersion string        `json:"rom_version"`
-	MAC        string        `json:"mac"`
-	Name       string        `json:"name"`
-	Backhaul   string        `json:"backhaul"`
-	Timestamp  int64         `json:"timestamp"`
-	Sig        string        `json:"sig"`
-	WiFi       *MeshWiFiSync `json:"wifi,omitempty"`
+	ROMMagic   string           `json:"rom_magic"`
+	ROMVersion string           `json:"rom_version"`
+	MAC        string           `json:"mac"`
+	Name       string           `json:"name"`
+	Backhaul   string           `json:"backhaul"`
+	Timestamp  int64            `json:"timestamp"`
+	Sig        string           `json:"sig"`
+	WiFi       *MeshWiFiSync    `json:"wifi,omitempty"`
+	Clients    []MeshClientInfo `json:"clients,omitempty"`
+}
+
+// collectLocalMeshClients gathers all Wi-Fi (2.4G / 5G + RSSI) and wired LAN clients
+// currently attached directly to THIS router (works on both Master and Mesh Nodes).
+func collectLocalMeshClients() []MeshClientInfo {
+	byMAC := map[string]*MeshClientInfo{}
+	selfMAC := getLocalRouterMAC()
+
+	// 1. Collect Wi-Fi associated stations via iwpriv <iface> get_mac_table
+	wifiIfaces := []struct {
+		name string
+		band string
+	}{
+		{"rai0", "Wi-Fi 5G"},
+		{"rai1", "Wi-Fi 5G"},
+		{"rax0", "Wi-Fi 5G"},
+		{"rax1", "Wi-Fi 5G"},
+		{"ra0", "Wi-Fi 2.4G"},
+		{"ra1", "Wi-Fi 2.4G"},
+	}
+
+	for _, wif := range wifiIfaces {
+		if _, err := os.Stat("/sys/class/net/" + wif.name); err != nil {
+			continue
+		}
+		out := runCmdOut("iwpriv", wif.name, "get_mac_table")
+		if out == "" {
+			continue
+		}
+		for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+			macMatch := reMacAddr.FindString(line)
+			if macMatch == "" {
+				continue
+			}
+			mac := normalizeMAC(macMatch)
+			if mac == "" || mac == selfMAC || mac == "00:00:00:00:00:00" || mac == "FF:FF:FF:FF:FF:FF" {
+				continue
+			}
+			rssi := 0
+			if rm := reNegRSSI.FindStringSubmatch(line); len(rm) >= 2 {
+				if v, err := strconv.Atoi(rm[1]); err == nil && v >= 15 && v <= 99 {
+					rssi = -v
+				}
+			}
+			byMAC[mac] = &MeshClientInfo{
+				MAC:   mac,
+				Band:  wif.band,
+				RSSI:  rssi,
+				Iface: wif.name,
+			}
+		}
+	}
+
+	// 2. Supplement via brctl showmacs br0 (catches wired LAN clients & Wi-Fi drivers with non-standard iwpriv output)
+	portToIface := map[int]string{}
+	if entries, err := os.ReadDir("/sys/class/net/br0/brif"); err == nil {
+		for _, e := range entries {
+			ifName := e.Name()
+			pRaw, err := os.ReadFile(filepath.Join("/sys/class/net/br0/brif", ifName, "port_no"))
+			if err != nil {
+				continue
+			}
+			pStr := strings.TrimSpace(string(pRaw))
+			pNum, err := strconv.ParseInt(pStr, 0, 32)
+			if err == nil {
+				portToIface[int(pNum)] = ifName
+			}
+		}
+	}
+
+	if brOut := runCmdOut("brctl", "showmacs", "br0"); brOut != "" {
+		for _, line := range strings.Split(brOut, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 4 {
+				continue
+			}
+			pNo, err := strconv.Atoi(fields[0])
+			if err != nil {
+				continue
+			}
+			mac := normalizeMAC(fields[1])
+			isLocal := strings.EqualFold(fields[2], "yes")
+			if isLocal || len(mac) != 17 || mac == selfMAC || mac == "00:00:00:00:00:00" {
+				continue
+			}
+			if _, exists := byMAC[mac]; exists {
+				continue
+			}
+			ifName := portToIface[pNo]
+			// Skip wireless backhaul AP-client / guest backhaul interfaces
+			if strings.HasPrefix(ifName, "apcli") || strings.HasPrefix(ifName, "wds") {
+				continue
+			}
+			band := "Dây LAN"
+			switch {
+			case strings.HasPrefix(ifName, "rai") || strings.HasPrefix(ifName, "rax"):
+				band = "Wi-Fi 5G"
+			case strings.HasPrefix(ifName, "ra"):
+				band = "Wi-Fi 2.4G"
+			case ifName == "":
+				continue
+			}
+			byMAC[mac] = &MeshClientInfo{
+				MAC:   mac,
+				Band:  band,
+				RSSI:  0,
+				Iface: ifName,
+			}
+		}
+	}
+
+	list := make([]MeshClientInfo, 0, len(byMAC))
+	for _, c := range byMAC {
+		list = append(list, *c)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].MAC < list[j].MAC })
+	return list
+}
+
+// buildMeshTopologyLocked merges live DHCP/ARP/VPN device info with Master & Peer client tables
+// so the WebUI can render an exact Mesh Topology diagram and show which Mesh unit each client belongs to.
+func (s *AppState) buildMeshTopologyLocked() (masterClients []MeshClientInfo, peers []MeshPeer, allClients []MeshClientInfo) {
+	liveDevs := s.discoverLiveDevicesLocked()
+	liveByMAC := map[string]LiveDevice{}
+	for _, d := range liveDevs {
+		liveByMAC[normalizeMAC(d.MAC)] = d
+	}
+
+	nodeNames := map[string]string{}
+	for _, n := range s.cfg.Nodes {
+		nodeNames[n.ID] = n.Name
+	}
+
+	enrich := func(c MeshClientInfo, nodeMAC, nodeName, nodeRole string) MeshClientInfo {
+		c.MAC = normalizeMAC(c.MAC)
+		c.NodeMAC = nodeMAC
+		c.NodeName = nodeName
+		c.NodeRole = nodeRole
+		if ld, ok := liveByMAC[c.MAC]; ok {
+			c.IP = ld.IP
+			c.Hostname = ld.Hostname
+			c.ProxyMode = ld.Mode
+			switch ld.Mode {
+			case "proxy":
+				if nm := nodeNames[ld.NodeID]; nm != "" {
+					c.ProxyLabel = "Proxy: " + nm
+				} else {
+					c.ProxyLabel = "Proxy riêng"
+				}
+			case "direct":
+				c.ProxyLabel = "Mạng gốc"
+			case "block":
+				c.ProxyLabel = "Ngắt mạng"
+			default:
+				if s.cfg.DefaultMode == "proxy" && s.cfg.DefaultNodeID != "" {
+					c.ProxyLabel = "Mặc định (Proxy)"
+				} else if s.cfg.DefaultMode == "block" {
+					c.ProxyLabel = "Mặc định (Ngắt)"
+				} else {
+					c.ProxyLabel = "Mặc định (Trực tiếp)"
+				}
+			}
+		} else {
+			if c.Hostname == "" {
+				c.Hostname = "Thiết bị " + c.MAC[len(c.MAC)-5:]
+			}
+			c.ProxyMode = "default"
+			c.ProxyLabel = "Mặc định"
+		}
+		return c
+	}
+
+	localMAC := getLocalRouterMAC()
+	masterName := "Bộ phát chính (Master)"
+	if s.cfg.Mesh.Role == "master" && strings.TrimSpace(s.cfg.Mesh.NodeName) != "" {
+		masterName = strings.TrimSpace(s.cfg.Mesh.NodeName) + " (Chính)"
+	}
+
+	// Track MACs of Mesh peers themselves + clients directly attached to ONLINE Mesh nodes
+	meshUnitMACs := map[string]bool{localMAC: true}
+	nodeOwnedClientMACs := map[string]bool{}
+
+	rawPeers := getSortedMeshPeersLocked()
+	peers = make([]MeshPeer, 0, len(rawPeers))
+	for _, p := range rawPeers {
+		pmac := normalizeMAC(p.MAC)
+		meshUnitMACs[pmac] = true
+		if p.Online {
+			for _, c := range p.Clients {
+				cmac := normalizeMAC(c.MAC)
+				if cmac != "" && cmac != localMAC && cmac != pmac {
+					nodeOwnedClientMACs[cmac] = true
+				}
+			}
+		}
+	}
+
+	for _, p := range rawPeers {
+		pmac := normalizeMAC(p.MAC)
+		pName := p.Name
+		if pName == "" {
+			pName = "Cục Mesh " + p.IP
+		}
+		var enrichedNodeClients []MeshClientInfo
+		if p.Online {
+			seen := map[string]bool{}
+			for _, c := range p.Clients {
+				cmac := normalizeMAC(c.MAC)
+				if cmac == "" || meshUnitMACs[cmac] || seen[cmac] {
+					continue
+				}
+				seen[cmac] = true
+				ec := enrich(c, pmac, pName, "node")
+				enrichedNodeClients = append(enrichedNodeClients, ec)
+				allClients = append(allClients, ec)
+			}
+		}
+		p.Clients = enrichedNodeClients
+		p.ClientCount = len(enrichedNodeClients)
+		peers = append(peers, p)
+	}
+
+	// Local clients attached directly to Master (exclude Mesh peer routers & clients owned by online Nodes)
+	localRaw := collectLocalMeshClients()
+	seenMaster := map[string]bool{}
+	for _, c := range localRaw {
+		cmac := normalizeMAC(c.MAC)
+		if cmac == "" || meshUnitMACs[cmac] || nodeOwnedClientMACs[cmac] || seenMaster[cmac] {
+			continue
+		}
+		seenMaster[cmac] = true
+		ec := enrich(c, localMAC, masterName, "master")
+		masterClients = append(masterClients, ec)
+		allClients = append(allClients, ec)
+	}
+
+	// Also include any online ARP/DHCP device not caught by iwpriv/brctl (e.g. wired client on Master switch)
+	for _, ld := range liveDevs {
+		if !ld.Online {
+			continue
+		}
+		cmac := normalizeMAC(ld.MAC)
+		if cmac == "" || meshUnitMACs[cmac] || nodeOwnedClientMACs[cmac] || seenMaster[cmac] {
+			continue
+		}
+		seenMaster[cmac] = true
+		ec := enrich(MeshClientInfo{MAC: cmac, Band: "Dây LAN", RSSI: 0}, localMAC, masterName, "master")
+		masterClients = append(masterClients, ec)
+		allClients = append(allClients, ec)
+	}
+
+	sort.Slice(masterClients, func(i, j int) bool { return masterClients[i].IP < masterClients[j].IP })
+	sort.Slice(allClients, func(i, j int) bool {
+		if allClients[i].NodeRole != allClients[j].NodeRole {
+			return allClients[i].NodeRole == "master"
+		}
+		if allClients[i].NodeName != allClients[j].NodeName {
+			return allClients[i].NodeName < allClients[j].NodeName
+		}
+		return allClients[i].IP < allClients[j].IP
+	})
+	return masterClients, peers, allClients
 }
 
 func getLocalRouterMAC() string {
@@ -281,14 +552,16 @@ func handleMeshHeartbeat(w http.ResponseWriter, r *http.Request) {
 		appState.meshPeers = map[string]*MeshPeer{}
 	}
 	appState.meshPeers[mac] = &MeshPeer{
-		MAC:        mac,
-		Name:       pkt.Name,
-		IP:         ip,
-		ROMVersion: pkt.ROMVersion,
-		Backhaul:   pkt.Backhaul,
-		LastSeen:   time.Now().Format("15:04:05 02/01"),
-		LastUnix:   time.Now().Unix(),
-		Online:     true,
+		MAC:         mac,
+		Name:        pkt.Name,
+		IP:          ip,
+		ROMVersion:  pkt.ROMVersion,
+		Backhaul:    pkt.Backhaul,
+		LastSeen:    time.Now().Format("15:04:05 02/01"),
+		LastUnix:    time.Now().Unix(),
+		Online:      true,
+		ClientCount: len(pkt.Clients),
+		Clients:     pkt.Clients,
 	}
 	appState.mu.Unlock()
 
@@ -309,6 +582,7 @@ func sendNodeHeartbeat(mc MeshConfig) {
 	mac := getLocalRouterMAC()
 	ts := time.Now().Unix()
 	payload := fmt.Sprintf("%s|%s|%s|%d", MeshROMMagic, MeshROMVersion, mac, ts)
+	localClients := collectLocalMeshClients()
 	pkt := MeshPacket{
 		ROMMagic:   MeshROMMagic,
 		ROMVersion: MeshROMVersion,
@@ -317,6 +591,7 @@ func sendNodeHeartbeat(mc MeshConfig) {
 		Backhaul:   mc.Backhaul,
 		Timestamp:  ts,
 		Sig:        signMeshMsg(mc.MeshKey, payload),
+		Clients:    localClients,
 	}
 	b, _ := json.Marshal(pkt)
 	url := fmt.Sprintf("http://%s:%d/mesh/heartbeat", mc.MasterIP, MeshControlPort)

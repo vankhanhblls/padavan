@@ -673,11 +673,16 @@ func fixUSBModem() (string, error) {
 		addLog("5. Chưa phát hiện cổng AT (nếu là USB HiLink/RNDIS thì vẫn vào mạng bình thường qua giao diện mạng).")
 	}
 
-	// 7. Configure QMI raw_ip if qmi_wwan netdev exists and restart WAN cleanly
+	// 7. Configure QMI raw_ip if qmi_wwan netdev exists and ensure /tmp/modem/<ifname> marker exists for Padavan rc
 	netIfs = findUSBNetInterfaces()
 	if len(netIfs) > 0 {
 		addLog("6. Giao diện mạng 4G/5G hiện có: %s", strings.Join(netIfs, ", "))
+		_ = os.MkdirAll("/tmp/modem", 0777)
 		for _, nif := range netIfs {
+			marker := filepath.Join("/tmp/modem", nif)
+			if _, err := os.Stat(marker); err != nil {
+				_ = os.WriteFile(marker, []byte("pref=1\ndevnum=1\n"), 0644)
+			}
 			rawIPPath := fmt.Sprintf("/sys/class/net/%s/qmi/raw_ip", nif)
 			if _, err := os.Stat(rawIPPath); err == nil {
 				// Ensure modern QMI cards (DW5821e/Foxconn/Quectel/Sierra) use raw_ip=Y
@@ -1348,6 +1353,7 @@ func sendSMS(portOverride, number, text string) error {
 		}
 	}
 	logApp("Đã gửi SMS (Text) tới %s qua %s", number, port)
+	_, _ = sendAT(port, "AT+CMGF=0", 600)
 	return nil
 }
 

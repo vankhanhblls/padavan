@@ -117,15 +117,31 @@ type MeshConfig struct {
 	SyncWiFi    bool   `json:"sync_wifi"`
 }
 
-type MeshPeer struct {
+type MeshClientInfo struct {
 	MAC        string `json:"mac"`
-	Name       string `json:"name"`
-	IP         string `json:"ip"`
-	ROMVersion string `json:"rom_version"`
-	Backhaul   string `json:"backhaul"`
-	LastSeen   string `json:"last_seen"`
-	LastUnix   int64  `json:"last_unix"`
-	Online     bool   `json:"online"`
+	IP         string `json:"ip,omitempty"`
+	Hostname   string `json:"hostname,omitempty"`
+	Band       string `json:"band"`                 // "Wi-Fi 5G", "Wi-Fi 2.4G", "Dây LAN"
+	RSSI       int    `json:"rssi"`                 // dBm (0 for LAN)
+	Iface      string `json:"iface,omitempty"`      // ra0, rai0, eth2...
+	NodeMAC    string `json:"node_mac,omitempty"`   // MAC of the Mesh unit this client is attached to
+	NodeName   string `json:"node_name,omitempty"`  // Name of the Mesh unit (Master or Node)
+	NodeRole   string `json:"node_role,omitempty"`  // "master" or "node"
+	ProxyMode  string `json:"proxy_mode,omitempty"` // default, proxy, direct, block
+	ProxyLabel string `json:"proxy_label,omitempty"`
+}
+
+type MeshPeer struct {
+	MAC         string           `json:"mac"`
+	Name        string           `json:"name"`
+	IP          string           `json:"ip"`
+	ROMVersion  string           `json:"rom_version"`
+	Backhaul    string           `json:"backhaul"`
+	LastSeen    string           `json:"last_seen"`
+	LastUnix    int64            `json:"last_unix"`
+	Online      bool             `json:"online"`
+	ClientCount int              `json:"client_count"`
+	Clients     []MeshClientInfo `json:"clients,omitempty"`
 }
 
 type Config struct {

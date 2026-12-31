@@ -60,6 +60,7 @@ type slotDNSServer struct {
 
 	cacheMu sync.RWMutex
 	cache   map[string]dnsCacheItem
+	gen     uint64
 
 	sfMu     sync.Mutex
 	inflight map[string]*inflightCall
@@ -253,6 +254,7 @@ func (s *slotDNSServer) close() {
 
 func (s *slotDNSServer) reset() {
 	s.cacheMu.Lock()
+	s.gen++
 	s.cache = map[string]dnsCacheItem{}
 	s.cacheMu.Unlock()
 
@@ -471,6 +473,10 @@ func (s *slotDNSServer) resolveWire(query []byte) []byte {
 }
 
 func (s *slotDNSServer) resolveUpstreamSingleflight(key string, query []byte, cacheable bool) []byte {
+	s.cacheMu.RLock()
+	startGen := s.gen
+	s.cacheMu.RUnlock()
+
 	if cacheable && key != "" {
 		s.sfMu.Lock()
 		if call, exists := s.inflight[key]; exists {
@@ -484,7 +490,7 @@ func (s *slotDNSServer) resolveUpstreamSingleflight(key string, query []byte, ca
 
 		resp := s.queryUpstreamRaced(query)
 		if len(resp) >= 12 {
-			s.storeCache(key, resp)
+			s.storeCache(key, resp, startGen)
 		}
 		call.resp = resp
 		close(call.done)
@@ -498,7 +504,7 @@ func (s *slotDNSServer) resolveUpstreamSingleflight(key string, query []byte, ca
 	return s.queryUpstreamRaced(query)
 }
 
-func (s *slotDNSServer) storeCache(key string, resp []byte) {
+func (s *slotDNSServer) storeCache(key string, resp []byte, startGen uint64) {
 	rcode := resp[3] & 0x0F
 	if rcode != 0 && rcode != 3 {
 		return
@@ -514,6 +520,10 @@ func (s *slotDNSServer) storeCache(key string, resp []byte) {
 	now := time.Now()
 
 	s.cacheMu.Lock()
+	if startGen != s.gen {
+		s.cacheMu.Unlock()
+		return
+	}
 	if len(s.cache) > 1000 {
 		for k, v := range s.cache {
 			if now.After(v.staleUntil) {
