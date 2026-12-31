@@ -27,12 +27,22 @@ jobs:
         with:
           go-version: '1.23'
 
-      - name: Verify vkproxy-ctl Go code compiles cleanly
+      - name: Install garble (Go binary obfuscator for anti-RE)
+        run: |
+          go install mvdan.cc/garble@v0.13.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Verify vkproxy-ctl Go code compiles cleanly (with garble anti-RE)
         run: |
           cd trunk/user/vkproxy/src
           go vet ./...
-          GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/vkproxy-ctl-test .
+          GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 garble -literals -tiny -seed=random build -trimpath -ldflags="-s -w" -o /tmp/vkproxy-ctl-test .
           file /tmp/vkproxy-ctl-test
+          if grep -a -q "vankhanhblls/padavan" /tmp/vkproxy-ctl-test || grep -a -q "VANKHANH_PADAVAN_MIR3P_MESH" /tmp/vkproxy-ctl-test; then
+            echo "ERROR: Plaintext sensitive strings found in obfuscated vkproxy-ctl!"
+            exit 1
+          fi
+          echo "vkproxy-ctl garble obfuscation & literal encryption verified OK!"
           rm -f /tmp/vkproxy-ctl-test
 
       - name: Verify SquashFS firmware encryption tool (roundtrip self-test)
@@ -103,6 +113,11 @@ jobs:
         with:
           go-version: '1.23'
 
+      - name: Install garble (Go binary obfuscator for anti-RE)
+        run: |
+          go install mvdan.cc/garble@v0.13.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -135,16 +150,20 @@ jobs:
           fi
 
           TRX_FILE=$(ls -1 images/*.trx | head -n 1)
-          echo "=== Verifying encrypted SquashFS (rootfs cannot be inspected in firmware image) ==="
+          echo "=== Verifying anti-RE binary obfuscation & encrypted SquashFS ==="
+          if grep -a -q "vankhanhblls/padavan" romfs/usr/bin/vkproxy-ctl || grep -a -q "VANKHANH_PADAVAN_MIR3P_MESH" romfs/usr/bin/vkproxy-ctl; then
+            echo "ERROR: Plaintext strings found in romfs/usr/bin/vkproxy-ctl!"
+            exit 1
+          fi
           if [ -f images/ramdisk ] && [ "$(head -c 4 images/ramdisk)" = "hsqs" ]; then
             echo "ERROR: Plaintext SquashFS magic 'hsqs' found at offset 0 of images/ramdisk!"
             exit 1
           fi
-          if grep -a -q "vkproxy.cgi" "$TRX_FILE"; then
-            echo "ERROR: Plaintext vkproxy strings found inside $TRX_FILE!"
+          if grep -a -q "vkproxy.cgi" "$TRX_FILE" || grep -a -q "donate_qr" "$TRX_FILE" || grep -a -q "vankhanhblls" "$TRX_FILE"; then
+            echo "ERROR: Plaintext strings found inside $TRX_FILE!"
             exit 1
           fi
-          echo "Firmware rootfs encryption verified OK!"
+          echo "Firmware anti-RE encryption & obfuscation verified OK!"
 
           TRX_SIZE=$(stat -c %s "$TRX_FILE")
           TRX_MB=$(awk "BEGIN {printf \"%.2f\", $TRX_SIZE/1048576}")

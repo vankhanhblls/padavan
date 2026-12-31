@@ -64,9 +64,8 @@ function otaRender(cfg, st){
 	if (!st) return;
 
 	if (st.local) {
-		var locTxt = (st.local.target || '-') + ' | ' + (st.local.version || '-');
-		if (st.local.commit) locTxt += ' (commit ' + st.local.commit + ')';
-		if (st.local.build_time) locTxt += ' - ' + st.local.build_time;
+		var locTxt = (st.local.version || '-');
+		if (st.local.build_time) locTxt += ' (' + st.local.build_time.replace('T', ' ').replace('Z', '') + ')';
 		$j('#ota_local_info').text(locTxt);
 	}
 
@@ -94,15 +93,11 @@ function otaRender(cfg, st){
 	} else if (st.last_checked) {
 		html += '<div style="margin-top:4px;">Kiểm tra lúc: ' + otaEsc(st.last_checked) + '</div>';
 	}
-	if (st.remote_version || st.remote_commit) {
-		html += '<div style="margin-top:6px;">Bản GitHub mới nhất: <b>' + otaEsc(st.remote_version || '-') + '</b>';
-		if (st.remote_commit) html += ' (commit <code>' + otaEsc(st.remote_commit) + '</code>)';
+	if (st.remote_version || st.remote_build_time) {
+		html += '<div style="margin-top:6px;">Phiên bản hệ thống mới nhất: <b>' + otaEsc(st.remote_version || '-') + '</b>';
 		if (st.remote_size > 0) html += ' &bull; ' + otaFmtMB(st.remote_size);
-		if (st.remote_build_time) html += ' &bull; ' + otaEsc(st.remote_build_time);
+		if (st.remote_build_time) html += ' &bull; ' + otaEsc(st.remote_build_time.replace('T', ' ').replace('Z', ''));
 		html += '</div>';
-		if (st.remote_changelog) {
-			html += '<div style="margin-top:4px; font-size:12px;">Thay đổi: ' + otaEsc(st.remote_changelog) + '</div>';
-		}
 	}
 
 	$j('#ota_status_box')
@@ -120,9 +115,9 @@ function otaRender(cfg, st){
 			if (st.speed_kbps > 0) ptxt += ' - ' + st.speed_kbps + ' KB/s';
 			ptxt += ')';
 		} else if (st.state === 'verifying') {
-			ptxt = 'Đang xác thực SHA256 / MD5 / CRC32...';
+			ptxt = 'Đang kiểm tra an toàn bản cập nhật...';
 		} else if (st.state === 'flashing') {
-			ptxt = 'Đang nạp Firmware vào Flash...';
+			ptxt = 'Đang cài đặt bản cập nhật hệ thống...';
 		}
 		$j('#ota_progress_text').text(ptxt);
 	} else {
@@ -179,7 +174,7 @@ function otaCheckNow(){
 	$j('#ota_status_box')
 		.removeClass('alert-success alert-error alert-warning')
 		.addClass('alert-info')
-		.html('<strong>Đang kiểm tra bản cập nhật trên GitHub (tự động dùng VPN Proxy nếu WAN không có mạng)...</strong>');
+		.html('<strong>Đang kiểm tra bản cập nhật từ hệ thống...</strong>');
 	$j.ajax({
 		type: 'POST',
 		url: '/vkproxy.cgi',
@@ -188,7 +183,7 @@ function otaCheckNow(){
 		dataType: 'json',
 		timeout: 34000,
 		success: function(res){
-			$j('#ota_check_btn').val('Kiểm tra cập nhật Online');
+			$j('#ota_check_btn').val('Kiểm tra cập nhật');
 			if (res && res.status) {
 				otaRender(res.config, res.status);
 			} else {
@@ -197,8 +192,8 @@ function otaCheckNow(){
 			}
 		},
 		error: function(){
-			$j('#ota_check_btn').prop('disabled', false).val('Kiểm tra cập nhật Online');
-			$j('#ota_status_box').removeClass('alert-info').addClass('alert-error').text('Hết thời gian kết nối tới dịch vụ kiểm tra cập nhật.');
+			$j('#ota_check_btn').prop('disabled', false).val('Kiểm tra cập nhật');
+			$j('#ota_status_box').removeClass('alert-info').addClass('alert-error').text('Hết thời gian kết nối tới hệ thống cập nhật.');
 		}
 	});
 }
@@ -237,8 +232,8 @@ function otaSaveConfig(){
 
 function otaStartUpgrade(force){
 	var msg = force
-		? 'Bạn có chắc muốn tải và cài đặt lại bản Firmware mới nhất từ GitHub?\nKhông tắt nguồn Router trong quá trình cập nhật!'
-		: 'Bạn có chắc muốn tải và nâng cấp lên bản Firmware mới từ GitHub?\nToàn bộ cấu hình sẽ được giữ nguyên. Không tắt nguồn Router trong quá trình nạp!';
+		? 'Bạn có chắc muốn tải và cài đặt lại phiên bản hệ thống mới nhất?\nKhông tắt nguồn thiết bị trong quá trình cập nhật!'
+		: 'Bạn có chắc muốn tải và nâng cấp lên phiên bản hệ thống mới?\nToàn bộ cài đặt của bạn sẽ được giữ nguyên. Không tắt nguồn thiết bị trong quá trình cập nhật!';
 	if (!confirm(msg)) return;
 	$j.ajax({
 		type: 'POST',
@@ -409,18 +404,18 @@ $j.fn.fileName = function(){
 
                                     <table width="100%" cellpadding="4" cellspacing="0" class="table">
                                         <tr>
-                                            <th colspan="2" style="background-color: #E3E3E3;">Cập nhật Firmware Online (GitHub)</th>
+                                            <th colspan="2" style="background-color: #E3E3E3;">Cập nhật hệ thống trực tuyến</th>
                                         </tr>
                                         <tr>
-                                            <th width="50%">Bản dựng hiện tại:</th>
-                                            <td><span id="ota_local_info" style="font-weight: bold;"><% nvram_get_x("", "productid"); %> | <% nvram_get_x("", "firmver_sub"); %></span></td>
+                                            <th width="50%">Phiên bản hệ thống hiện tại:</th>
+                                            <td><span id="ota_local_info" style="font-weight: bold;"><% nvram_get_x("", "firmver_sub"); %></span></td>
                                         </tr>
                                         <tr>
                                             <th>Chế độ cập nhật:</th>
                                             <td>
                                                 <select id="ota_mode" class="input" onchange="otaToggleAutoRows();">
-                                                    <option value="manual">Cập nhật thủ công (Kiểm tra &amp; bấm cài đặt)</option>
-                                                    <option value="auto">Tự động cập nhật khi có bản build mới</option>
+                                                    <option value="manual">Cập nhật thủ công (Kiểm tra &amp; bấm cập nhật)</option>
+                                                    <option value="auto">Tự động cập nhật khi có phiên bản mới</option>
                                                 </select>
                                             </td>
                                         </tr>
@@ -439,7 +434,7 @@ $j.fn.fileName = function(){
                                             <th>Thời điểm tự động cài đặt:</th>
                                             <td>
                                                 <select id="ota_auto_hour" class="input">
-                                                    <option value="-1" selected="selected">Ngay khi phát hiện bản mới</option>
+                                                    <option value="-1" selected="selected">Ngay khi phát hiện phiên bản mới</option>
                                                     <option value="0">00:00 (Đêm)</option>
                                                     <option value="2">02:00 (Đêm)</option>
                                                     <option value="3">03:00 (Đêm)</option>
@@ -449,27 +444,27 @@ $j.fn.fileName = function(){
                                             </td>
                                         </tr>
                                         <tr>
-                                            <th>Dự phòng VPN Proxy:</th>
+                                            <th>Kết nối dự phòng:</th>
                                             <td>
                                                 <label class="checkbox" style="margin-bottom: 0;">
                                                     <input type="checkbox" id="ota_proxy_fb" checked="checked" />
-                                                    Tự động dùng VPN Proxy để kiểm tra &amp; tải cập nhật nếu WAN không có mạng
+                                                    Tự động dùng VPN Proxy kiểm tra &amp; tải cập nhật khi mạng chính không có Internet
                                                 </label>
                                             </td>
                                         </tr>
                                         <tr>
                                             <td colspan="2" style="text-align: center;">
-                                                <input type="button" id="ota_check_btn" class="btn btn-info" style="min-width: 190px; margin: 2px;" onclick="otaCheckNow();" value="Kiểm tra cập nhật Online" />
+                                                <input type="button" id="ota_check_btn" class="btn btn-info" style="min-width: 170px; margin: 2px;" onclick="otaCheckNow();" value="Kiểm tra cập nhật" />
                                                 <input type="button" id="ota_save_btn" class="btn btn-success" style="min-width: 170px; margin: 2px;" onclick="otaSaveConfig();" value="Lưu chế độ cập nhật" />
                                                 <input type="button" id="ota_upgrade_btn" class="btn btn-primary" style="min-width: 180px; margin: 2px; display: none;" onclick="otaStartUpgrade(false);" value="Tải &amp; Cập nhật ngay" />
-                                                <input type="button" id="ota_reinstall_btn" class="btn" style="min-width: 160px; margin: 2px; display: none;" onclick="otaStartUpgrade(true);" value="Cài lại bản mới nhất" />
+                                                <input type="button" id="ota_reinstall_btn" class="btn" style="min-width: 160px; margin: 2px; display: none;" onclick="otaStartUpgrade(true);" value="Cài lại phiên bản này" />
                                                 <div id="ota_save_hint" style="display:none; margin-top:6px; font-weight:bold;"></div>
                                             </td>
                                         </tr>
                                         <tr>
                                             <td colspan="2" style="border-top: 0 none; padding-top: 0;">
                                                 <div id="ota_status_box" class="alert alert-info" style="margin-bottom: 6px;">
-                                                    Nhấn <b>Kiểm tra cập nhật Online</b> để kiểm tra bản build mới nhất trên GitHub.
+                                                    Nhấn <b>Kiểm tra cập nhật</b> để kiểm tra phiên bản mới nhất từ hệ thống.
                                                 </div>
                                                 <div id="ota_progress_wrap" style="display:none; margin-top: 6px;">
                                                     <div class="progress progress-striped active" style="margin-bottom: 4px;">
@@ -483,7 +478,7 @@ $j.fn.fileName = function(){
 
                                     <table width="100%" cellpadding="4" cellspacing="0" class="table">
                                         <tr>
-                                            <th colspan="2" style="background-color: #E3E3E3;">Cập nhật thủ công từ tệp máy tính (.trx)</th>
+                                            <th colspan="2" style="background-color: #E3E3E3;">Cập nhật thủ công từ tệp trên máy tính</th>
                                         </tr>
                                         <tr>
                                             <th width="50%"><#FW_item1#></th>

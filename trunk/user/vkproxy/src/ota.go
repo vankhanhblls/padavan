@@ -393,20 +393,20 @@ func openURLWithFallback(rawURL string, useProxyFallback bool, isDownload bool) 
 	// 1. Try Direct WAN first
 	r, directErr := doGet(newDirectHTTPClient(connectTimeout, totalTimeout))
 	if directErr == nil {
-		return r, "WAN trực tiếp", noop, nil
+		return r, "Mạng trực tiếp", noop, nil
 	}
 
 	if !useProxyFallback {
-		return nil, "", noop, fmt.Errorf("WAN không kết nối được GitHub (%v)", directErr)
+		return nil, "", noop, fmt.Errorf("không thể kết nối tới máy chủ hệ thống")
 	}
 
 	// 2. Fallback to VPN Proxy
 	routes := collectOTAProxyRoutes()
 	if len(routes) == 0 {
-		return nil, "", noop, fmt.Errorf("WAN không có mạng (%v) và chưa có máy chủ VPN Proxy nào để dự phòng", directErr)
+		return nil, "", noop, fmt.Errorf("mạng chính chưa có Internet và chưa có VPN Proxy dự phòng")
 	}
 
-	logApp("OTA: WAN trực tiếp thất bại (%v), đang thử qua VPN Proxy...", directErr)
+	logApp("OTA: Mạng chính thất bại (%v), chuyển sang kiểm tra qua VPN Proxy...", directErr)
 	var lastProxyErr error
 	for _, rt := range routes {
 		socksAddr := rt.socksAddr
@@ -428,7 +428,8 @@ func openURLWithFallback(rawURL string, useProxyFallback bool, isDownload bool) 
 		lastProxyErr = perr
 	}
 
-	return nil, "", noop, fmt.Errorf("WAN thất bại (%v) và VPN Proxy dự phòng cũng thất bại (%v)", directErr, lastProxyErr)
+	logApp("OTA: VPN Proxy dự phòng cũng thất bại (%v)", lastProxyErr)
+	return nil, "", noop, fmt.Errorf("không thể kết nối máy chủ hệ thống qua mạng chính và VPN Proxy")
 }
 
 func (m *OTAManager) GetStatus() OTAStatus {
@@ -452,7 +453,7 @@ func (m *OTAManager) CheckForUpdate() OTAStatus {
 	}
 	m.status.Local = local
 	m.status.State = "checking"
-	m.status.Message = "Đang kiểm tra bản cập nhật trên GitHub..."
+	m.status.Message = "Đang kiểm tra bản cập nhật từ hệ thống..."
 	m.status.Error = ""
 	m.mu.Unlock()
 
@@ -481,8 +482,8 @@ func (m *OTAManager) CheckForUpdate() OTAStatus {
 	if err != nil {
 		m.mu.Lock()
 		m.status.State = "error"
-		m.status.Message = "Lỗi đọc dữ liệu manifest từ GitHub"
-		m.status.Error = err.Error()
+		m.status.Message = "Không thể đọc thông tin cập nhật từ hệ thống"
+		m.status.Error = "Vui lòng thử lại sau"
 		m.status.Via = via
 		m.status.LastChecked = nowStr
 		m.lastCheckUnix = time.Now().Unix()
@@ -495,8 +496,8 @@ func (m *OTAManager) CheckForUpdate() OTAStatus {
 	if err := json.Unmarshal(raw, &mf); err != nil {
 		m.mu.Lock()
 		m.status.State = "error"
-		m.status.Message = "Dữ liệu bản phát hành trên GitHub không hợp lệ"
-		m.status.Error = err.Error()
+		m.status.Message = "Thông tin cập nhật từ hệ thống không hợp lệ"
+		m.status.Error = "Vui lòng thử lại sau"
 		m.status.Via = via
 		m.status.LastChecked = nowStr
 		m.lastCheckUnix = time.Now().Unix()
@@ -509,8 +510,8 @@ func (m *OTAManager) CheckForUpdate() OTAStatus {
 	if !ok {
 		m.mu.Lock()
 		m.status.State = "error"
-		m.status.Message = "Không tìm thấy bản firmware phù hợp cho thiết bị " + local.Target
-		m.status.Error = "Target không có trong manifest: " + local.Target
+		m.status.Message = "Chưa có bản cập nhật dành cho thiết bị này"
+		m.status.Error = ""
 		m.status.Via = via
 		m.status.LastChecked = nowStr
 		m.lastCheckUnix = time.Now().Unix()
@@ -573,10 +574,10 @@ func (m *OTAManager) CheckForUpdate() OTAStatus {
 	m.status.Error = ""
 	if updateAvail {
 		m.status.State = "available"
-		m.status.Message = fmt.Sprintf("Có bản cập nhật mới: %s (commit %s)", remoteVer, remoteCommit)
+		m.status.Message = fmt.Sprintf("Đã có phiên bản hệ thống mới (%s)", remoteVer)
 	} else {
 		m.status.State = "up_to_date"
-		m.status.Message = "Router đang chạy phiên bản mới nhất"
+		m.status.Message = "Hệ thống đang chạy phiên bản mới nhất"
 	}
 	st := m.status
 	m.mu.Unlock()
@@ -764,7 +765,7 @@ func (m *OTAManager) runUpgradeWorker(force bool) {
 	if !avail && !force {
 		m.mu.Lock()
 		m.status.State = "up_to_date"
-		m.status.Message = "Router đã ở phiên bản mới nhất"
+		m.status.Message = "Hệ thống đã ở phiên bản mới nhất"
 		m.mu.Unlock()
 		return
 	}
@@ -777,7 +778,7 @@ func (m *OTAManager) runUpgradeWorker(force bool) {
 	remoteCommit := m.status.RemoteCommit
 	local := m.status.Local
 	m.status.State = "downloading"
-	m.status.Message = "Đang kết nối tải Firmware từ GitHub..."
+	m.status.Message = "Đang kết nối tải bản cập nhật hệ thống..."
 	m.status.DownloadedBytes = 0
 	m.status.TotalBytes = expSize
 	m.status.Percent = 0
@@ -785,11 +786,11 @@ func (m *OTAManager) runUpgradeWorker(force bool) {
 
 	mtdSize := getFirmwareMTDSize()
 	if mtdSize > 0 && expSize > mtdSize {
-		m.setUpgradeError(fmt.Sprintf("Firmware (%.2f MB) vượt quá bộ nhớ Flash (%.2f MB)", float64(expSize)/1048576.0, float64(mtdSize)/1048576.0))
+		m.setUpgradeError("Bản cập nhật vượt quá dung lượng bộ nhớ của thiết bị")
 		return
 	}
 	if err := prepareTmpForFlash(expSize); err != nil {
-		m.setUpgradeError(err.Error())
+		m.setUpgradeError("Bộ nhớ tạm không đủ để tải bản cập nhật, vui lòng khởi động lại thiết bị rồi thử lại")
 		return
 	}
 
@@ -800,7 +801,7 @@ func (m *OTAManager) runUpgradeWorker(force bool) {
 	resp, via, cleanup, err := openURLWithFallback(dlURL, useProxy, true)
 	if err != nil {
 		cleanup()
-		m.setUpgradeError("Không tải được Firmware: " + err.Error())
+		m.setUpgradeError("Không tải được bản cập nhật: " + err.Error())
 		return
 	}
 	defer cleanup()
@@ -813,7 +814,7 @@ func (m *OTAManager) runUpgradeWorker(force bool) {
 	m.mu.Lock()
 	m.status.Via = via
 	m.status.TotalBytes = total
-	m.status.Message = "Đang tải Firmware qua " + via + "..."
+	m.status.Message = "Đang tải bản cập nhật qua " + via + "..."
 	m.mu.Unlock()
 
 	outFile, err := os.Create(OTAFirmwarePath)
@@ -880,35 +881,35 @@ func (m *OTAManager) runUpgradeWorker(force bool) {
 	m.mu.Lock()
 	m.status.State = "verifying"
 	m.status.Percent = 100
-	m.status.Message = "Đang kiểm tra toàn vẹn Firmware (SHA256 / MD5 / CRC32)..."
+	m.status.Message = "Đang kiểm tra tính toàn vẹn của bản cập nhật..."
 	m.mu.Unlock()
 
 	if expSize > 0 && written != expSize {
-		m.setUpgradeError(fmt.Sprintf("Kích thước tải về không khớp (%d / %d bytes)", written, expSize))
+		m.setUpgradeError("Tệp cập nhật tải về chưa đầy đủ, vui lòng thử lại")
 		return
 	}
 
 	gotMD5 := hex.EncodeToString(md5Hash.Sum(nil))
 	if expMD5 != "" && !strings.EqualFold(gotMD5, expMD5) {
-		m.setUpgradeError(fmt.Sprintf("Sai mã kiểm tra MD5 (nhận %s, cần %s)", gotMD5, expMD5))
+		m.setUpgradeError("Tệp cập nhật bị lỗi trong quá trình tải, vui lòng thử lại")
 		return
 	}
 
 	gotSHA := hex.EncodeToString(shaHash.Sum(nil))
 	if expSHA256 != "" && !strings.EqualFold(gotSHA, expSHA256) {
-		m.setUpgradeError("Sai mã kiểm tra SHA256 (tệp tải về bị lỗi)")
+		m.setUpgradeError("Tệp cập nhật không khớp kiểm tra an toàn, vui lòng thử lại")
 		return
 	}
 
 	if err := verifyUBootTRX(OTAFirmwarePath, local.ProductID, mtdSize); err != nil {
-		m.setUpgradeError(err.Error())
+		m.setUpgradeError("Tệp cập nhật không tương thích hoặc bị hỏng")
 		return
 	}
 
 	// Phase 3: Verified! Record attempt & trigger native Padavan flash_firmware
 	m.mu.Lock()
 	m.status.State = "flashing"
-	m.status.Message = "Xác thực thành công! Đang nạp Firmware vào Flash, không tắt nguồn..."
+	m.status.Message = "Kiểm tra hoàn tất! Đang cài đặt bản cập nhật hệ thống, vui lòng không tắt nguồn..."
 	m.mu.Unlock()
 
 	logApp("OTA xác thực thành công (%s, %d bytes, MD5=%s). Đang tiến hành nạp Firmware...", local.Target, written, gotMD5)

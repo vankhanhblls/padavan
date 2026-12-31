@@ -21,8 +21,12 @@ xray_dl:
 	fi
 
 build_ctl:
-	@echo "Building vkproxy-ctl (linux/mipsle softfloat)..."
-	cd "$(THISDIR)/src" && GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$(THISDIR)/vkproxy-ctl" .
+	@echo "Building vkproxy-ctl (linux/mipsle softfloat, anti-RE obfuscated)..."
+	@if command -v garble >/dev/null 2>&1; then \
+		cd "$(THISDIR)/src" && GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 garble -literals -tiny -seed=random build -trimpath -ldflags="-s -w" -o "$(THISDIR)/vkproxy-ctl" . ; \
+	else \
+		cd "$(THISDIR)/src" && GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$(THISDIR)/vkproxy-ctl" . ; \
+	fi
 	chmod 755 "$(THISDIR)/vkproxy-ctl"
 
 clean:

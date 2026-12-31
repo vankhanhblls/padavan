@@ -110,6 +110,26 @@ rm -rf $ROOTDIR/images
 mkdir -p $ROOTDIR/romfs
 mkdir -p $ROOTDIR/images
 
+# Generate ephemeral per-build 256-bit random key for SquashFS anti-RE encryption (never printed)
+if [ -r /dev/urandom ] && [ -d "$ROOTDIR/$CONFIG_LINUXDIR/fs/squashfs" ]; then
+	python3 - "$ROOTDIR/$CONFIG_LINUXDIR/fs/squashfs/vk_sqfs_key.h" <<'PYKEY'
+import os, sys
+out = sys.argv[1]
+ks = [int.from_bytes(os.urandom(8), "little") | 1 for _ in range(5)]
+with open(out, "w") as f:
+    f.write("#ifndef _VK_SQFS_KEY_H\n#define _VK_SQFS_KEY_H\n")
+    f.write(f"#define VK_SQFS_K0   0x{ks[0]:016X}ULL\n")
+    f.write(f"#define VK_SQFS_K1   0x{ks[1]:016X}ULL\n")
+    f.write(f"#define VK_SQFS_K2   0x{ks[2]:016X}ULL\n")
+    f.write(f"#define VK_SQFS_K3   0x{ks[3]:016X}ULL\n")
+    f.write(f"#define VK_SQFS_SALT 0x{ks[4]:016X}ULL\n")
+    f.write("#endif\n")
+PYKEY
+	rm -f "$ROOTDIR/tools/vk_sqfs_crypt/vk_sqfs_crypt"
+	rm -f "$ROOTDIR/$CONFIG_LINUXDIR/fs/squashfs/"*.o
+	echo "Generated unique per-build 256-bit SquashFS encryption key."
+fi
+
 # load source kernel config
 . "$kernel_cf"
 

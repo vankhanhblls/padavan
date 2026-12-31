@@ -617,6 +617,111 @@ function show_footer(){
 	$("footer").innerHTML = footer_code;
 
 	flash_button();
+	show_vk_welcome_popup();
+}
+
+function vk_clear_welcome_flag(){
+	try { sessionStorage.removeItem('vk_welcome_done'); } catch(e) {}
+	try { document.cookie = 'vk_welcome_done=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/'; } catch(e) {}
+}
+
+function vk_has_welcome_flag(){
+	try {
+		if (window.sessionStorage)
+			return sessionStorage.getItem('vk_welcome_done') === '1';
+	} catch(e) {}
+	return ('; ' + document.cookie).indexOf('; vk_welcome_done=1') >= 0;
+}
+
+function vk_set_welcome_flag(){
+	try {
+		if (window.sessionStorage) {
+			sessionStorage.setItem('vk_welcome_done', '1');
+			return;
+		}
+	} catch(e) {}
+	try { document.cookie = 'vk_welcome_done=1; path=/'; } catch(e) {}
+}
+
+function show_vk_welcome_popup(){
+	if (location.pathname.indexOf('Logout') >= 0) return;
+	try { if (window.self !== window.top) return; } catch(e) {}
+	if (document.getElementById('vk_welcome_overlay')) return;
+	if (vk_has_welcome_flag()) return;
+
+	var overlay = document.createElement('div');
+	overlay.id = 'vk_welcome_overlay';
+	overlay.setAttribute('style',
+		'position:fixed;top:0;left:0;right:0;bottom:0;z-index:999999;' +
+		'background:rgba(12,20,34,0.84);display:flex;align-items:center;justify-content:center;' +
+		'padding:14px;box-sizing:border-box;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;');
+
+	overlay.innerHTML =
+		'<div id="vk_welcome_card" style="background:#ffffff;color:#1e293b;width:100%;max-width:390px;' +
+			'border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,0.45);overflow:hidden;text-align:center;">' +
+			'<div style="background:linear-gradient(135deg,#0f4c81,#1d6fa5);color:#ffffff;padding:14px 18px;">' +
+				'<div style="font-size:16px;font-weight:bold;letter-spacing:0.3px;">THÔNG TIN TÁC GIẢ &amp; ỦNG HỘ</div>' +
+				'<div style="font-size:12px;opacity:0.9;margin-top:2px;">Hệ thống Văn Khánh WiFi</div>' +
+			'</div>' +
+			'<div style="padding:14px 18px 16px 18px;">' +
+				'<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;line-height:1.65;">' +
+					'<div>Tác giả: <b style="color:#0f4c81;">VĂN KHÁNH</b></div>' +
+					'<div>Hỗ trợ Tel / Zalo: <b style="color:#0f172a;">0325456250</b></div>' +
+					'<div>Email: <span style="color:#334155;">admin@vankhanh2001.io.vn</span></div>' +
+				'</div>' +
+				'<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 12px;margin-bottom:12px;">' +
+					'<div style="font-size:13px;font-weight:bold;color:#1e40af;margin-bottom:2px;">Donate ủng hộ phát triển</div>' +
+					'<div style="font-size:15px;font-weight:bold;color:#0f172a;margin-bottom:8px;">MB Bank: <span style="color:#dc2626;letter-spacing:0.5px;">0325456250</span></div>' +
+					'<img src="/images/donate_qr.png" alt="QR MB Bank 0325456250" style="width:190px;height:190px;display:block;margin:0 auto;border-radius:8px;border:1px solid #cbd5e1;background:#ffffff;padding:6px;box-sizing:border-box;">' +
+					'<div style="font-size:12px;color:#475569;margin-top:8px;">Quét mã QR bằng ứng dụng ngân hàng để ủng hộ tác giả!</div>' +
+				'</div>' +
+				'<div id="vk_welcome_wait" style="padding:9px 12px;background:#e2e8f0;color:#475569;border-radius:6px;font-size:13px;font-weight:bold;">' +
+					'Vui lòng chờ <span id="vk_welcome_sec">5</span> giây...' +
+				'</div>' +
+				'<button type="button" id="vk_welcome_close_btn" style="display:none;width:100%;padding:10px 14px;' +
+					'background:#16a34a;color:#ffffff;border:none;border-radius:6px;font-size:14px;font-weight:bold;cursor:pointer;">' +
+					'Đóng &amp; Tiếp tục vào hệ thống' +
+				'</button>' +
+			'</div>' +
+		'</div>';
+
+	document.body.appendChild(overlay);
+
+	var locked = true;
+	var remain = 5;
+	var blockKey = function(e){
+		if (locked && (e.key === 'Escape' || e.keyCode === 27)) {
+			e.preventDefault();
+			e.stopPropagation();
+			return false;
+		}
+	};
+	if (document.addEventListener)
+		document.addEventListener('keydown', blockKey, true);
+
+	var timer = setInterval(function(){
+		remain--;
+		var secEl = document.getElementById('vk_welcome_sec');
+		if (remain > 0) {
+			if (secEl) secEl.innerHTML = String(remain);
+		} else {
+			clearInterval(timer);
+			locked = false;
+			if (document.removeEventListener)
+				document.removeEventListener('keydown', blockKey, true);
+			var waitEl = document.getElementById('vk_welcome_wait');
+			var btnEl = document.getElementById('vk_welcome_close_btn');
+			if (waitEl) waitEl.style.display = 'none';
+			if (btnEl) {
+				btnEl.style.display = 'block';
+				btnEl.onclick = function(){
+					vk_set_welcome_flag();
+					var ov = document.getElementById('vk_welcome_overlay');
+					if (ov && ov.parentNode) ov.parentNode.removeChild(ov);
+				};
+			}
+		}
+	}, 1000);
 }
 
 function show_top_status(){
@@ -712,6 +817,7 @@ function submit_language(){
 function logout(){
 	if(!confirm('<#JS_logout#>'))
 		return;
+	vk_clear_welcome_flag();
 	setTimeout('location = "Logout.asp";', 1);
 }
 

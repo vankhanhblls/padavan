@@ -12,6 +12,8 @@
 <link rel="stylesheet" type="text/css" href="/bootstrap/css/main.css">
 <script>
 function initial(){
+	try { sessionStorage.removeItem('vk_welcome_done'); } catch(e) {}
+	try { document.cookie = 'vk_welcome_done=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/'; } catch(e) {}
 	var xmlhttp;
 	try{
 		if (window.XMLHttpRequest)

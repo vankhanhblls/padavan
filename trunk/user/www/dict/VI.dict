@@ -1268,7 +1268,7 @@ OP_desc1=Bộ định tuyến hỗ trợ ba chế độ hoạt động để đ�
 PASS_new=Mật khẩu mới:
 PASS_retype=Nhập lại mật khẩu mới:
 FW_desc1=Làm theo hướng dẫn liệt kê bên dưới:
-FW_desc2=Kiểm tra xem có phiên bản firmware mới nào trên <a href="ZVDWURLVZ" target="blank">trang web firmware tùy chỉnh ASUS RT-N56U</a> hoặc <a href="ZVMODWURLVZ" target="blank">tại đây</a>.
+FW_desc2=Sử dụng mục Cập nhật hệ thống trực tuyến ở trên hoặc chuẩn bị tệp hệ thống phù hợp cho thiết bị của bạn.
 FW_desc3=Tải phiên bản phù hợp về máy tính của bạn.
 FW_desc4=Chỉ định đường dẫn và tên của tệp đã tải về trong [Tệp firmware mới].
 FW_desc5=Nhấp [Tải lên] để tải tệp lên bộ định tuyến. Quá trình tải lên mất khoảng 2-3 phút.
