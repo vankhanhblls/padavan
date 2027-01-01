@@ -96,10 +96,14 @@ dir_  =
 
 dir_y						+= busybox
 dir_y						+= iptables
+ifneq ($(CONFIG_KERNEL_NO_COMPRESS),y)
 dir_y						+= coremark
+endif
 ifneq ($(CONFIG_WITHOUT_KERNEL),y)
 dir_$(CONFIG_FIRMWARE_INCLUDE_IPSET)		+= ipset
+ifneq ($(CONFIG_KERNEL_NO_COMPRESS),y)
 dir_y						+= accel-pptpd
+endif
 endif
 dir_y						+= ebtables
 dir_y						+= iproute2
@@ -116,20 +120,30 @@ dir_$(CONFIG_FIRMWARE_INCLUDE_ANTFS)		+= antfs
 dir_$(CONFIG_FIRMWARE_INCLUDE_NAPT66)		+= napt66
 dir_$(CONFIG_FIRMWARE_INCLUDE_SFE)		+= shortcut-fe
 dir_y						+= infosvr
+ifneq ($(CONFIG_KERNEL_NO_COMPRESS),y)
 dir_y						+= inadyn
+endif
 dir_y						+= miniupnpd
 dir_y						+= dnsmasq
+ifneq ($(CONFIG_KERNEL_NO_COMPRESS),y)
 dir_y						+= igmpproxy
 dir_y						+= udpxy
+endif
 dir_y						+= utils
+ifneq ($(CONFIG_KERNEL_NO_COMPRESS),y)
 dir_y						+= lanauth
 dir_y						+= 802.1x
+endif
 dir_y						+= wpa_supplicant
 dir_y						+= pppd
 dir_y						+= pppoe
+ifneq ($(CONFIG_KERNEL_NO_COMPRESS),y)
 dir_y						+= xl2tpd
+endif
 dir_$(CONFIG_FIRMWARE_INCLUDE_RPL2TP)		+= rp-l2tp
+ifneq ($(CONFIG_KERNEL_NO_COMPRESS),y)
 dir_y						+= lldt
+endif
 dir_y						+= scripts
 dir_$(CONFIG_FIRMWARE_INCLUDE_SMARTDNS)	+= smartdns
 dir_$(OPENSSH_ENABLED)				+= openssh
