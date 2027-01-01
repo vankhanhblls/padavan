@@ -24,10 +24,14 @@ func tuneSystemForProxy() {
 		"/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_time_wait":   "20",
 		"/proc/sys/net/netfilter/nf_conntrack_udp_timeout":             "30",
 		"/proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream":      "90",
-		"/proc/sys/net/core/rmem_max":                                  "2097152",
-		"/proc/sys/net/core/wmem_max":                                  "2097152",
+		"/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal":          "1",
+		"/proc/sys/net/netfilter/nf_conntrack_tcp_no_window_check":     "1",
+		"/proc/sys/net/core/rmem_max":                                  "1048576",
+		"/proc/sys/net/core/wmem_max":                                  "1048576",
 		"/proc/sys/net/core/netdev_max_backlog":                        "2048",
 		"/proc/sys/net/core/somaxconn":                                 "1024",
+		"/proc/sys/net/ipv4/tcp_rmem":                                  "4096 87380 1048576",
+		"/proc/sys/net/ipv4/tcp_wmem":                                  "4096 65536 1048576",
 		"/proc/sys/net/ipv4/tcp_tw_reuse":                              "1",
 		"/proc/sys/net/ipv4/tcp_fin_timeout":                           "10",
 		"/proc/sys/net/ipv4/tcp_keepalive_time":                        "30",
@@ -35,7 +39,11 @@ func tuneSystemForProxy() {
 		"/proc/sys/net/ipv4/tcp_keepalive_probes":                      "3",
 		"/proc/sys/net/ipv4/tcp_slow_start_after_idle":                 "0",
 		"/proc/sys/net/ipv4/tcp_mtu_probing":                           "1",
-		"/proc/sys/net/ipv4/tcp_notsent_lowat":                         "16384",
+		"/proc/sys/net/ipv4/tcp_ecn":                                   "0",
+		"/proc/sys/net/ipv4/tcp_frto":                                  "2",
+		"/proc/sys/net/ipv4/tcp_sack":                                  "1",
+		"/proc/sys/net/ipv4/tcp_dsack":                                 "1",
+		"/proc/sys/net/ipv4/tcp_fack":                                  "1",
 		"/proc/sys/fs/file-max":                                        "65535",
 	}
 	for p, v := range sysctls {
@@ -107,13 +115,21 @@ func ensureTProxyRouting(active bool) bool {
 }
 
 func ensureNoHWNatBypass(active bool) {
+	const activeMarker = "/tmp/vkproxy/active"
 	if !active {
+		_ = os.Remove(activeMarker)
 		return
 	}
-	// Disable hw_nat & software fastnat offloading when Kill-Switch / per-device proxy is active
-	// so pre-existing WAN flows cannot bypass iptables FORWARD DROP / PREROUTING REDIRECT rules.
+	_ = os.MkdirAll(RunDir, 0755)
+	_ = os.WriteFile(activeMarker, []byte("1\n"), 0644)
+	// Disable hw_nat (especially PPE wifi_offload!), SFE fast_classifier, and software fastnat
+	// when Kill-Switch / per-device proxy is active so Wi-Fi & WAN flows never bypass iptables
+	// or suffer MTK PPE Wi-Fi offload packet stalls/drops!
 	_ = runCmd("sh", "-c", "lsmod | grep -q '^hw_nat ' && rmmod hw_nat 2>/dev/null || true")
+	_ = runCmd("sh", "-c", "lsmod | grep -q '^fast_classifier ' && rmmod fast_classifier 2>/dev/null || true")
 	_ = os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_fastnat", []byte("0\n"), 0644)
+	_ = os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_tcp_be_liberal", []byte("1\n"), 0644)
+	_ = os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_tcp_no_window_check", []byte("1\n"), 0644)
 }
 
 // applyFirewallLocked atomically swaps IPv4 iptables, IPv6 ip6tables & L2 ebtables chains (A <-> B)
@@ -320,8 +336,8 @@ func (s *AppState) applyFirewallLocked() error {
 
 		// Global WebRTC block for unassigned & Mode="default" devices if enabled
 		if s.cfg.GlobalBlockWebRTC {
-			_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-p", "udp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309", "-j", "DROP")
-			_ = runCmd("iptables", "-t", "filter", "-A", fwdNew, "-p", "tcp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309", "-j", "DROP")
+			addFastBlockRule("iptables", []string{"-t", "filter", "-A", fwdNew, "-p", "udp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309"}, "icmp-port-unreachable")
+			addFastBlockRule("iptables", []string{"-t", "filter", "-A", fwdNew, "-p", "tcp", "-m", "multiport", "--dports", "3478,3479,5349,5350,19302:19309"}, "tcp-reset")
 		}
 
 		// Default policy for unassigned & Mode="default" devices
@@ -542,6 +558,7 @@ func clearAllVKFirewall() {
 		_ = runCmd("ebtables", "-t", "filter", "-X", isoC)
 	}
 	ensureTProxyRouting(false)
+	_ = os.Remove("/tmp/vkproxy/active")
 	_ = runCmd("iwpriv", "ra0", "set", "NoForwarding=0")
 	_ = runCmd("iwpriv", "rai0", "set", "NoForwarding=0")
 }

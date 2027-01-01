@@ -14,10 +14,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 func buildOutboundConfig(node ProxyNode, tag string) map[string]interface{} {
@@ -534,6 +536,55 @@ func xrayAPIReady() bool {
 	return true
 }
 
+// computeXrayLimits picks safe GOMEMLIMIT & GOMAXPROCS based on router RAM/CPUs so Xray
+// never starves kernel Wi-Fi DMA sk_buff allocations or MT7621 Wi-Fi PCIe IRQ cores (CPU2/CPU3).
+func computeXrayLimits() (memLimitMB int, maxProcs int) {
+	memLimitMB = 48
+	if raw, err := os.ReadFile("/proc/meminfo"); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.HasPrefix(line, "MemTotal:") {
+				fields := strings.Fields(line)
+				if len(fields) >= 2 {
+					if kb, err := strconv.Atoi(fields[1]); err == nil && kb > 0 {
+						// Cap Xray heap to ~30% of total RAM (clamped 32..80 MiB)
+						mb := (kb / 1024) * 30 / 100
+						if mb < 32 {
+							mb = 32
+						}
+						if mb > 80 {
+							mb = 80
+						}
+						memLimitMB = mb
+					}
+				}
+				break
+			}
+		}
+	}
+	ncpu := runtime.NumCPU()
+	if ncpu >= 4 {
+		// MT7621A: keep CPU2 (5GHz rai0) and CPU3 (2.4GHz ra0) free for Wi-Fi PCIe IRQs/tasklets!
+		maxProcs = 2
+	} else {
+		maxProcs = 1
+	}
+	return memLimitMB, maxProcs
+}
+
+// isolateXrayFromWiFiCores lowers Xray scheduling priority (+5 nice) and, on 4-core MIPS (MT7621A),
+// pins Xray to CPU0+CPU1 (mask 0x3) so Wi-Fi PCIe IRQs/softirqs on CPU2+CPU3 never stall under VPN load.
+func isolateXrayFromWiFiCores(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = syscall.Setpriority(syscall.PRIO_PROCESS, pid, 5)
+	if (runtime.GOARCH == "mipsle" || runtime.GOARCH == "mips") && runtime.NumCPU() >= 4 {
+		const sysSchedSetaffinityMIPSO32 = 4239
+		var mask uint32 = 0x3 // CPU0 | CPU1 (leaves CPU2=5GHz Wi-Fi, CPU3=2.4GHz Wi-Fi untouched)
+		_, _, _ = syscall.Syscall(sysSchedSetaffinityMIPSO32, uintptr(pid), unsafe.Sizeof(mask), uintptr(unsafe.Pointer(&mask)))
+	}
+}
+
 func (s *AppState) startXrayLocked() error {
 	_ = os.MkdirAll(RunDir, 0755)
 	cfgObj := s.buildFullXrayConfigLocked()
@@ -552,13 +603,21 @@ func (s *AppState) startXrayLocked() error {
 	_ = exec.Command("killall", "xray").Run()
 	time.Sleep(200 * time.Millisecond)
 
+	memMB, maxProcs := computeXrayLimits()
 	cmd := exec.Command(XrayBin, "run", "-c", XrayConfig)
-	cmd.Env = append(os.Environ(), "GOGC=100", "GOMEMLIMIT=150MiB", "GOMAXPROCS=4")
+	cmd.Env = append(os.Environ(),
+		"GOGC=50",
+		fmt.Sprintf("GOMEMLIMIT=%dMiB", memMB),
+		fmt.Sprintf("GOMAXPROCS=%d", maxProcs),
+	)
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
 		logApp("Lỗi khởi chạy Xray: %v", err)
 		return err
+	}
+	if cmd.Process != nil {
+		isolateXrayFromWiFiCores(cmd.Process.Pid)
 	}
 	go func() {
 		_ = cmd.Wait()

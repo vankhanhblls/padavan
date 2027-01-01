@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -1062,6 +1063,8 @@ func main() {
 		return
 
 	case "daemon":
+		// Lower daemon priority slightly so kernel Wi-Fi softirqs/tasklets always preempt userspace
+		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 5)
 		_ = os.MkdirAll(RunDir, 0755)
 		_ = os.MkdirAll(StorageDir, 0755)
 		tuneSystemForProxy()

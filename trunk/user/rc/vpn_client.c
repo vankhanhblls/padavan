@@ -252,6 +252,7 @@ restart_vpn_client(void)
 	restore_dns_from_vpnc();
 
 	sleep(1);
+	reload_nat_modules();
 	start_vpn_client();
 
 	restart_firewall();

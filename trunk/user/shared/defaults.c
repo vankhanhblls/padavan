@@ -223,8 +223,8 @@ struct nvram_pair router_defaults[] = {
 	{ "wl_ldpc", "2" },
 	{ "wl_HT_RDG", "0" },
 #if defined (USE_WID_5G) && (USE_WID_5G==7615 || USE_WID_5G==7915)
-	{ "wl_HT_AMSDU", "1" },
-	{ "wl_HT_BAWinSize", "256" },
+	{ "wl_HT_AMSDU", "0" },
+	{ "wl_HT_BAWinSize", "64" },
 	{ "wl_mumimo", "0" },
 #else
 	{ "wl_HT_AMSDU", "0" },
@@ -328,7 +328,7 @@ struct nvram_pair router_defaults[] = {
 	{ "rt_HT_AMSDU", "0" },
 	{ "rt_HT_MpduDensity", "5" },
 #if defined (USE_WID_2G) && (USE_WID_2G==7615 || USE_WID_2G==7915)
-	{ "rt_HT_BAWinSize", "256" },
+	{ "rt_HT_BAWinSize", "64" },
 	{ "rt_ldpc", "1" },
 	{ "rt_turbo_qam", "1" },
 #else

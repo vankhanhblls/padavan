@@ -569,9 +569,14 @@ is_hwnat_allow(void)
 	if (hw_nat_mode == 2)
 		return result;
 
+	/* Never load hw_nat while VKProxy transparent proxy / kill-switch is active */
+	if (check_if_file_exist("/tmp/vkproxy/active"))
+		return result;
+
 	result |= 0x1;
 
-	if (hw_nat_mode == 1 || hw_nat_mode == 4)
+	/* Disable PPE Wi-Fi offload when VPN client is enabled to prevent Wi-Fi stalls/drops */
+	if ((hw_nat_mode == 1 || hw_nat_mode == 4) && nvram_invmatch("vpnc_enable", "1"))
 		result |= 0x2;	// wifi_offload=1
 
 	if (hw_nat_mode == 3 || hw_nat_mode == 4)
