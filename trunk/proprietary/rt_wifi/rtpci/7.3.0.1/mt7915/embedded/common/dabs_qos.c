@@ -25,6 +25,8 @@
 #ifdef DABS_QOS
 
 #include <net/ip.h>
+#include <linux/tcp.h>
+#include <linux/udp.h>
 
 static const UINT8 ac_queue_to_up[WMM_NUM_OF_AC] = {
 	1 /* AC_BK */, 0 /* AC_BE */, 5 /* AC_VI */, 7 /* AC_VO */
